@@ -1,0 +1,48 @@
+# Adafruit M4_Eyes auf Waveshare DualEye
+
+ESP-IDF-Port der Adafruit-Demo für das **Waveshare ESP32-S3-DualEye-LCD-1.28**, SKU **32267**. Auf den beiden runden 240 × 240-LCDs läuft das originale **Hazel**-Design. Beide Augen bewegen den Blick gemeinsam, blinzeln und verändern die Pupillengröße. Die Grafiken stecken direkt in der Firmware. [Adafruit M4_Eyes](https://github.com/adafruit/Adafruit_Learning_System_Guides/tree/main/M4_Eyes)
+
+## Bauen und flashen
+
+In einer ESP-IDF-6.1.1-PowerShell im Projektordner ausführen. Für die lokale Installation kann das ESP-IDF-Profil wie unten geladen werden. Der Zielchip ist im Projekt schon auf ESP32-S3 eingestellt.
+
+```powershell
+cd C:\esp\DualEye
+. C:\Espressif\tools\Microsoft.v6.1.1.PowerShell_profile.ps1
+$env:PYTHONUTF8 = '1'
+idf.py build
+idf.py -p COM15 flash monitor
+```
+
+Der Monitor meldet beide LCD-Initialisierungen und alle fünf Sekunden die Bildrate pro Display. `Strg+]` beendet den Monitor.
+
+Der Test auf COM15 mit ESP-IDF 6.1.1 meldete beide LCD-Initialisierungen und rund 25 Bilder pro Sekunde je Display. Farben und Ausrichtung lassen sich direkt am Board prüfen.
+
+Die lokale Datei `backups/waveshare-com15-original.bin` enthält den vollständigen 16-MB-Flash-Inhalt vor dem ersten Flashen dieses Ports. Zum Wiederherstellen auf demselben Board den Monitor beenden und folgenden Befehl ausführen.
+
+```powershell
+python -m esptool --chip esp32s3 --port COM15 write-flash 0x0 backups/waveshare-com15-original.bin
+```
+
+## Hardware und Umsetzung
+
+Die beiden GC9A01A-Controller teilen sich SPI2 mit 80 MHz. Die Firmware rendert mit Adafruits sphärischer Texturprojektion und sendet abwechselnd 24 Zeilen pro Display. Zwei DMA-Puffer erlauben, den nächsten Streifen zu berechnen, während der aktuelle übertragen wird. Die Texturen und Lookup-Tabellen liegen im PSRAM. [Waveshare-Dokumentation](https://docs.waveshare.com/ESP32-S3-DualEye-LCD-1.28) · [Waveshare-Referenzcode](https://github.com/waveshareteam/ESP32-S3-DualEye-LCD-1.28/tree/main/examples/esp-idf/LCD_03_Animated_Eye1)
+
+| Signal | Gemeinsam | LCD1 | LCD2 |
+| --- | ---: | ---: | ---: |
+| SPI SCLK | GPIO41 | | |
+| SPI MOSI | GPIO42 | | |
+| LCD D/C | GPIO45 | | |
+| Chip Select | | GPIO47 | GPIO38 |
+| Reset | | GPIO48 | GPIO8 |
+| Backlight | | GPIO46 | GPIO39 |
+
+Der Port umfasst die autonome Animation mit dem eingebetteten Hazel-Profil. Der USB-Dateimodus, weitere Adafruit-Profile und die M4SK-spezifischen Sensor- und Audiofunktionen sind im Funktionsumfang des Originalprojekts beschrieben. [Adafruit MONSTER M4SK](https://learn.adafruit.com/adafruit-monster-m4sk-eyes)
+
+## Herkunft und Lizenzen
+
+- **Adafruit M4_Eyes (MIT)**. Die portierte Logik in `main/m4_eyes.c` beruht auf dem Code von Phillip Burgess (© 2019 für Adafruit Industries). Die Dateien unter `main/assets/hazel/` stammen unverändert aus demselben MIT-lizenzierten Quellrepository. Bei Weitergabe gehören der MIT-Lizenztext und die Weitergabehinweise aus dem Original-README dazu. [MIT-Lizenz](licenses/Adafruit-MIT.txt) · [Originalhinweise](licenses/Adafruit-M4-Eyes.md) · [Quellstand](https://github.com/adafruit/Adafruit_Learning_System_Guides/tree/a77e51944f75e88f16cfbbb6b6dbdf5d5825de93/M4_Eyes)
+- **Espressif GC9A01 2.0.4 (Apache-2.0)**. Die Treiberquellen und ihre Copyright-Vermerke stammen aus ESP-BSP. Die lokale `CMakeLists.txt` wurde für den eigenständigen Build mit ESP-IDF 6.1 angepasst. [Apache-2.0-Lizenz](components/esp_lcd_gc9a01/LICENSE) · [Quellstand](https://github.com/espressif/esp-bsp/tree/618b05297dae1aa3fab986d5ca7b89b328e1919a/components/lcd/esp_lcd_gc9a01)
+- **ESP-IDF und Laufzeitbibliotheken**. ESP-IDF wird separat installiert. Bei Veröffentlichung fertiger Firmware gehören die Lizenztexte und gegebenenfalls Hinweise der im jeweiligen Release enthaltenen Komponenten, einschließlich der mitgelieferten Bootloader- und Laufzeitbestandteile, in das Release-Paket. `idf.py sbom-create` liefert eine Komponentenliste als Ausgangspunkt für die Prüfung. [ESP-IDF-Lizenz](https://github.com/espressif/esp-idf/blob/v6.1.1/LICENSE) · [ESP-IDF SBOM](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/tools/idf-sbom.html)
+
+Die Herstellerunterlagen in `docs/` sind lokale Referenzen. Der Build benötigt nur die Grafiken in `main/assets/hazel/`. Die auf dieser Seite verlinkten Herstellerquellen genügen als Referenzen für ein öffentliches Quellrepository.

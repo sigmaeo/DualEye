@@ -1,0 +1,7 @@
+/build/
+/backups/
+/sdkconfig
+/sdkconfig.old
+__pycache__/
+/_geheim/
+/backups/
