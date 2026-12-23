@@ -1,4 +1,5 @@
 /build/
+/managed_components/
 /backups/
 /sdkconfig
 /sdkconfig.old

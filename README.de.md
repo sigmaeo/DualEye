@@ -39,10 +39,24 @@ Die beiden GC9A01A-Controller teilen sich SPI2 mit 80 MHz. Die Firmware rendert 
 
 Der Port umfasst die autonome Animation mit dem eingebetteten Hazel-Profil. Der USB-Dateimodus, weitere Adafruit-Profile und die M4SK-spezifischen Sensor- und Audiofunktionen sind im Funktionsumfang des Originalprojekts beschrieben. [Adafruit MONSTER M4SK](https://learn.adafruit.com/adafruit-monster-m4sk-eyes)
 
+## Blinzelton
+
+Beim Beginn jedes Lidschlags spielt die Firmware einen kurzen Ton. Schließe dafür einen Lautsprecher am zweipoligen Lautsprecheranschluss des Boards an. Die Wiedergabe läuft über den ES8311 und einen eigenen I²S-Task. Beim ersten Build lädt ESP-IDF die festgelegte Version des Codec-Treibers aus Espressifs Component Registry. [Waveshare-Dokumentation](https://docs.waveshare.com/ESP32-S3-DualEye-LCD-1.28) · [ESP Codec Device](https://components.espressif.com/components/espressif/esp_codec_dev/versions/1.6.2/readme)
+
+Der öffentliche Build spielt einen eingebauten kurzen Ton. Für den optionalen Effekt **Cartoon Blinking** von **DRAGON-STUDIO** lade die MP3 bei Pixabay herunter und speichere sie als `_geheim/dragon-studio-cartoon-blinking-372481.mp3`. Führe die folgenden Befehle mit FFmpeg im PATH im Projektordner aus. Die Konvertierung kürzt die Stille am Anfang und Ende und erzeugt 16-Bit-Mono-PCM mit 16 kHz. [Originalsound auf Pixabay](https://pixabay.com/de/sound-effects/film-spezialeffekte-cartoon-blinking-372481/)
+
+```powershell
+ffmpeg -n -i _geheim/dragon-studio-cartoon-blinking-372481.mp3 -af "atrim=start=0.06:end=0.60" -ac 1 -ar 16000 -f s16le _geheim/blink.pcm
+idf.py -p COM15 reconfigure flash
+```
+
+Für den Pixabay-Sound gilt die Pixabay Content License. Beide Audiodateien bleiben im von Git ignorierten Ordner `_geheim/`. Beim Teilen des Projekts genügt der Link zum Original. Für ein öffentliches Firmware-Release ohne den Pixabay-Sound verwende den eingebauten Ton. [Pixabay Content License](https://pixabay.com/service/terms/)
+
 ## Herkunft und Lizenzen
 
 - **Adafruit M4_Eyes (MIT)**. Die portierte Logik in `main/m4_eyes.c` beruht auf dem Code von Phillip Burgess (© 2019 für Adafruit Industries). Die Dateien unter `main/assets/hazel/` stammen unverändert aus demselben MIT-lizenzierten Quellrepository. Bei Weitergabe gehören der MIT-Lizenztext und die Weitergabehinweise aus dem Original-README dazu. [MIT-Lizenz](licenses/Adafruit-MIT.txt) · [Originalhinweise](licenses/Adafruit-M4-Eyes.md) · [Quellstand](https://github.com/adafruit/Adafruit_Learning_System_Guides/tree/a77e51944f75e88f16cfbbb6b6dbdf5d5825de93/M4_Eyes)
 - **Espressif GC9A01 2.0.4 (Apache-2.0)**. Die Treiberquellen und ihre Copyright-Vermerke stammen aus ESP-BSP. Die lokale `CMakeLists.txt` wurde für den eigenständigen Build mit ESP-IDF 6.1 angepasst. [Apache-2.0-Lizenz](components/esp_lcd_gc9a01/LICENSE) · [Quellstand](https://github.com/espressif/esp-bsp/tree/618b05297dae1aa3fab986d5ca7b89b328e1919a/components/lcd/esp_lcd_gc9a01)
+- **ESP Codec Device 1.6.2 (Apache-2.0)**. Die über die Component Registry eingebundene Komponente steuert den Lautsprecherausgang des ES8311. [Lizenz](https://github.com/espressif/esp-adf/blob/af7b72fb2b73d4f513d3cede01c13518ab216735/components/esp_codec_dev/LICENSE)
 - **ESP-IDF und Laufzeitbibliotheken**. ESP-IDF wird separat installiert. Bei Veröffentlichung fertiger Firmware gehören die Lizenztexte und gegebenenfalls Hinweise der im jeweiligen Release enthaltenen Komponenten, einschließlich der mitgelieferten Bootloader- und Laufzeitbestandteile, in das Release-Paket. `idf.py sbom-create` liefert eine Komponentenliste als Ausgangspunkt für die Prüfung. [ESP-IDF-Lizenz](https://github.com/espressif/esp-idf/blob/v6.1.1/LICENSE) · [ESP-IDF SBOM](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/tools/idf-sbom.html)
 
-Die Herstellerunterlagen in `docs/` sind lokale Referenzen. Der Build benötigt nur die Grafiken in `main/assets/hazel/`. Die auf dieser Seite verlinkten Herstellerquellen genügen als Referenzen für ein öffentliches Quellrepository.
+Der Build benötigt nur die Grafiken in `main/assets/hazel/`. Die auf dieser Seite verlinkten Herstellerquellen genügen als Referenzen für ein öffentliches Quellrepository.

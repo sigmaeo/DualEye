@@ -71,9 +71,16 @@ typedef struct {
 
 typedef struct { float x, y; } point_t;
 
-static texture_t iris, sclera;
-static uint8_t upper_open[LCD_SIZE], upper_closed[LCD_SIZE];
-static uint8_t lower_open[LCD_SIZE], lower_closed[LCD_SIZE];
+typedef struct {
+    texture_t iris[LCD_COUNT], sclera[LCD_COUNT];
+    uint8_t upper_open[LCD_SIZE], upper_closed[LCD_SIZE];
+    uint8_t lower_open[LCD_SIZE], lower_closed[LCD_SIZE];
+    bool has_upper, has_lower;
+    int eye_radius, iris_radius;
+    uint16_t pupil[LCD_COUNT], background[LCD_COUNT];
+} eye_design_t;
+
+static eye_design_t active, pending;
 static polar_t (*polar_map)[MAP_SIZE];
 static warp_t (*screen_warp)[LCD_SIZE];
 static eye_frame_t eyes[LCD_COUNT];
@@ -112,50 +119,62 @@ static void *alloc_psram(size_t bytes)
     return memory;
 }
 
-static bmp_t read_bmp(const uint8_t *data, const uint8_t *end, unsigned depth)
+static bool read_bmp(workshop_file_t file, unsigned depth, bmp_t *bmp)
 {
-    // The bundled textures are uncompressed bottom-up BMPs with a 40-byte DIB.
-    const size_t size = (uintptr_t)end - (uintptr_t)data;
-    ESP_ERROR_CHECK(size >= 54 && data[0] == 'B' && data[1] == 'M'
-                    && read_le32(data + 14) == 40 && data[26] == 1
-                    && data[27] == 0 && data[28] == depth && data[29] == 0
-                    && read_le32(data + 30) == 0 ? ESP_OK : ESP_ERR_INVALID_ARG);
+    const uint8_t *data = file.data;
+    if (file.size < 54 || data[0] != 'B' || data[1] != 'M' ||
+        read_le32(data + 14) != 40 || data[26] != 1 || data[27] != 0 ||
+        data[28] != depth || data[29] != 0 || read_le32(data + 30) != 0) {
+        return false;
+    }
     const uint32_t width = read_le32(data + 18);
     const uint32_t height = read_le32(data + 22);
     const uint32_t offset = read_le32(data + 10);
-    ESP_ERROR_CHECK(width > 0 && width <= 4096 && height > 0 && height <= 4096
-                    && offset >= (depth == 1 ? 62 : 54) && offset <= size
-                    ? ESP_OK : ESP_ERR_INVALID_SIZE);
+    if (width == 0 || width > 1024 || height == 0 || height > 512 ||
+        offset < (depth == 1 ? 62 : 54) || offset > file.size) {
+        return false;
+    }
     const size_t stride = ((width * depth + 31) / 32) * 4;
-    ESP_ERROR_CHECK(height <= (size - offset) / stride ? ESP_OK : ESP_ERR_INVALID_SIZE);
-    return (bmp_t){data + offset, (int)width, (int)height, stride};
+    if (height > (file.size - offset) / stride) {
+        return false;
+    }
+    *bmp = (bmp_t){data + offset, (int)width, (int)height, stride};
+    return true;
 }
 
-static texture_t load_texture(const uint8_t *data, const uint8_t *end)
+static esp_err_t load_texture(workshop_file_t file, texture_t *texture)
 {
-    const bmp_t bmp = read_bmp(data, end, 24);
-    texture_t texture = {
-        .pixels = alloc_psram(bmp.width * bmp.height * sizeof(uint16_t)),
+    bmp_t bmp;
+    if (!read_bmp(file, 24, &bmp)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *texture = (texture_t){
+        .pixels = heap_caps_malloc(bmp.width * bmp.height * sizeof(uint16_t),
+                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
         .width = bmp.width,
         .height = bmp.height,
     };
+    if (!texture->pixels) {
+        return ESP_ERR_NO_MEM;
+    }
     for (int y = 0; y < bmp.height; ++y) {
         const uint8_t *row = bmp.pixels + (bmp.height - 1 - y) * bmp.stride;
-        uint16_t *out = texture.pixels + y * bmp.width;
+        uint16_t *out = texture->pixels + y * bmp.width;
         for (int x = 0; x < bmp.width; ++x, row += 3) {
             out[x] = rgb565_wire(row[2], row[1], row[0]);
         }
     }
-    return texture;
+    return ESP_OK;
 }
 
-static void load_lid(const uint8_t *data, const uint8_t *end,
+static bool load_lid(workshop_file_t file,
                      uint8_t *min_y, uint8_t *max_y, int fallback)
 {
-    const bmp_t bmp = read_bmp(data, end, 1);
-    ESP_ERROR_CHECK(bmp.width == LCD_SIZE && bmp.height == LCD_SIZE
-                    ? ESP_OK : ESP_ERR_INVALID_SIZE);
-    const bool white = read_le32(data + 58) > read_le32(data + 54);
+    bmp_t bmp;
+    if (!read_bmp(file, 1, &bmp) || bmp.width != LCD_SIZE || bmp.height != LCD_SIZE) {
+        return false;
+    }
+    const bool white = read_le32(file.data + 58) > read_le32(file.data + 54);
     for (int x = 0; x < LCD_SIZE; ++x) {
         int first = LCD_SIZE;
         int last = fallback;
@@ -173,16 +192,15 @@ static void load_lid(const uint8_t *data, const uint8_t *end,
         min_y[x] = first == LCD_SIZE ? fallback : first;
         max_y[x] = last;
     }
+    return true;
 }
 
 static void build_maps(void)
 {
-    polar_map = alloc_psram(MAP_SIZE * sizeof(*polar_map));
-    screen_warp = alloc_psram(LCD_SIZE * sizeof(*screen_warp));
-
     // Resolve the original four mirrored quadrants once. The ESP32-S3 has
     // room in PSRAM for a direct angle/distance lookup at every map point.
-    const float iris_map_radius = asinf((float)IRIS_RADIUS / EYE_RADIUS) / HALF_PI * MAP_RADIUS;
+    const float iris_map_radius = asinf((float)active.iris_radius / active.eye_radius)
+                                  / HALF_PI * MAP_RADIUS;
     for (int y = 0; y < MAP_SIZE; ++y) {
         const float dy = y + 0.5f - MAP_RADIUS;
         for (int x = 0; x < MAP_SIZE; ++x) {
@@ -212,10 +230,10 @@ static void build_maps(void)
             const float dx = x + 0.5f - CENTER;
             const float radius = sqrtf(dx * dx + dy * dy);
             warp_t *point = &screen_warp[row][x];
-            if (radius > EYE_RADIUS) {
+            if (radius > active.eye_radius) {
                 *point = (warp_t){INT16_MIN, 0};
             } else {
-                const float scale = asinf(radius / EYE_RADIUS) / HALF_PI * MAP_RADIUS / radius;
+                const float scale = asinf(radius / active.eye_radius) / HALF_PI * MAP_RADIUS / radius;
                 point->x = (int)(dx * scale + MAP_RADIUS);
                 point->y = (int)(dy * scale + MAP_RADIUS);
             }
@@ -223,13 +241,86 @@ static void build_maps(void)
     }
 }
 
+static void release_textures(eye_design_t *design)
+{
+    if (design->iris[1].pixels != design->iris[0].pixels) {
+        heap_caps_free(design->iris[1].pixels);
+    }
+    if (design->sclera[1].pixels != design->sclera[0].pixels) {
+        heap_caps_free(design->sclera[1].pixels);
+    }
+    heap_caps_free(design->iris[0].pixels);
+    heap_caps_free(design->sclera[0].pixels);
+    *design = (eye_design_t){0};
+}
+
+esp_err_t m4_eyes_prepare(const workshop_profile_t *profile)
+{
+    esp_err_t err;
+    pending.eye_radius = profile->eye_radius;
+    pending.iris_radius = profile->iris_radius;
+    pending.has_upper = profile->upper.size != 0;
+    pending.has_lower = profile->lower.size != 0;
+    if ((pending.has_upper && !load_lid(profile->upper, pending.upper_closed,
+                                         pending.upper_open, LCD_SIZE - 1)) ||
+        (pending.has_lower && !load_lid(profile->lower, pending.lower_open,
+                                         pending.lower_closed, 0))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
+        const uint8_t *pupil = profile->pupil[eye];
+        const uint8_t *back = profile->background[eye];
+        pending.pupil[eye] = rgb565_wire(pupil[0], pupil[1], pupil[2]);
+        pending.background[eye] = rgb565_wire(back[0], back[1], back[2]);
+        if (eye && profile->iris[eye].data == profile->iris[0].data) {
+            pending.iris[eye] = pending.iris[0];
+        } else if ((err = load_texture(profile->iris[eye], &pending.iris[eye])) != ESP_OK) {
+            goto fail;
+        }
+        if (eye && profile->sclera[eye].data == profile->sclera[0].data) {
+            pending.sclera[eye] = pending.sclera[0];
+        } else if ((err = load_texture(profile->sclera[eye], &pending.sclera[eye])) != ESP_OK) {
+            goto fail;
+        }
+    }
+    return ESP_OK;
+fail:
+    m4_eyes_discard();
+    return err;
+}
+
+void m4_eyes_discard(void)
+{
+    release_textures(&pending);
+}
+
+void m4_eyes_apply(void)
+{
+    const bool geometry_changed = active.eye_radius != pending.eye_radius ||
+                                  active.iris_radius != pending.iris_radius;
+    release_textures(&active);
+    active = pending;
+    pending = (eye_design_t){0};
+    if (geometry_changed) {
+        build_maps();
+    }
+}
+
 void m4_eyes_init(void)
 {
-    iris = load_texture(iris_bmp, iris_end);
-    sclera = load_texture(sclera_bmp, sclera_end);
-    load_lid(upper_bmp, upper_end, upper_closed, upper_open, LCD_SIZE - 1);
-    load_lid(lower_bmp, lower_end, lower_open, lower_closed, 0);
-    build_maps();
+    workshop_file_t iris = {iris_bmp, (uintptr_t)iris_end - (uintptr_t)iris_bmp};
+    workshop_file_t sclera = {sclera_bmp, (uintptr_t)sclera_end - (uintptr_t)sclera_bmp};
+    const workshop_profile_t hazel = {
+        .eye_radius = EYE_RADIUS, .iris_radius = IRIS_RADIUS,
+        .iris = {iris, iris}, .sclera = {sclera, sclera},
+        .upper = {upper_bmp, (uintptr_t)upper_end - (uintptr_t)upper_bmp},
+        .lower = {lower_bmp, (uintptr_t)lower_end - (uintptr_t)lower_bmp},
+        .background = {{140, 40, 20}, {140, 40, 20}},
+    };
+    polar_map = alloc_psram(MAP_SIZE * sizeof(*polar_map));
+    screen_warp = alloc_psram(LCD_SIZE * sizeof(*screen_warp));
+    ESP_ERROR_CHECK(m4_eyes_prepare(&hazel));
+    m4_eyes_apply();
 }
 
 static int random_between(int min, int max)
@@ -308,7 +399,7 @@ static float update_blink(int64_t now)
     return 0;
 }
 
-static int update_pupil(void)
+static float update_pupil(void)
 {
     float sum = 0.5f;
     for (unsigned level = 0; level < IRIS_LEVELS; ++level) {
@@ -325,7 +416,7 @@ static int update_pupil(void)
     }
     iris_frame = (iris_frame + 1) % (1u << IRIS_LEVELS);
     const float factor = 0.45f + sum * 0.35f;
-    return (int)(iris.height * 256 / factor);
+    return 256 / factor;
 }
 
 static int clip_screen(int value)
@@ -333,46 +424,50 @@ static int clip_screen(int value)
     return value < 0 ? 0 : (value >= LCD_SIZE ? LCD_SIZE - 1 : value);
 }
 
-void m4_eyes_update(int64_t now)
+bool m4_eyes_update(int64_t now)
 {
     const point_t target = update_gaze(now);
+    const bool was_blinking = blink_active;
     const float openness = 1 - update_blink(now);
-    const int pupil = update_pupil();
+    const float pupil = update_pupil();
 
     for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
         eye_frame_t *frame = &eyes[eye];
         frame->x = (int)(target.x + (eye == 0 ? -7 : 7));
         frame->y = (int)target.y;
-        frame->pupil_scale = pupil;
+        frame->pupil_scale = (int)(active.iris[eye].height * pupil);
 
         // Eyelids follow the pupil. The second eye uses the mirrored masks.
         int x = clip_screen(CENTER + (int)(-sinf((float)frame->x / MAP_RADIUS)
-                                           * HALF_PI * EYE_RADIUS));
+                                           * HALF_PI * active.eye_radius));
         if (eye == 1) {
             x = LCD_SIZE - 1 - x;
         }
-        const int y = CENTER + IRIS_RADIUS / 2
-                    + (int)(-sinf((float)frame->y / MAP_RADIUS) * HALF_PI * EYE_RADIUS);
-        const int range = upper_open[x] - upper_closed[x];
-        const float upper = range > 0 ? fminf(1, fmaxf(0, (float)(y - upper_closed[x]) / range))
-                                      : (y >= upper_open[x]);
+        const int y = CENTER + active.iris_radius / 2
+                    + (int)(-sinf((float)frame->y / MAP_RADIUS) * HALF_PI * active.eye_radius);
+        const int range = active.upper_open[x] - active.upper_closed[x];
+        const float upper = !active.has_upper ? 0 : range > 0 ?
+                            fminf(1, fmaxf(0, (float)(y - active.upper_closed[x]) / range)) :
+                            y >= active.upper_open[x];
         frame->upper_factor = frame->upper_factor * 0.6f + upper * 0.4f;
         frame->lower_factor = frame->lower_factor * 0.6f + (1 - upper) * 0.4f;
 
         for (int col = 0; col < LCD_SIZE; ++col) {
             const int lid = eye == 0 ? col : LCD_SIZE - 1 - col;
-            frame->min_y[col] = clip_screen(lower_closed[lid] + (int)(0.5f +
-                openness * frame->lower_factor * (lower_open[lid] - lower_closed[lid])));
-            frame->max_y[col] = clip_screen(upper_closed[lid] + (int)(0.5f +
-                openness * frame->upper_factor * (upper_open[lid] - upper_closed[lid])));
+            frame->min_y[col] = active.has_lower ? clip_screen(active.lower_closed[lid] + (int)(0.5f +
+                openness * frame->lower_factor * (active.lower_open[lid] - active.lower_closed[lid]))) : 0;
+            frame->max_y[col] = active.has_upper ? clip_screen(active.upper_closed[lid] + (int)(0.5f +
+                openness * frame->upper_factor * (active.upper_open[lid] - active.upper_closed[lid]))) : LCD_SIZE - 1;
         }
     }
+    return (active.has_upper || active.has_lower) && blink_active && !was_blinking;
 }
 
 void m4_eyes_render(unsigned eye, int first_row, uint16_t *pixels)
 {
     const eye_frame_t *frame = &eyes[eye];
-    const uint16_t back = rgb565_wire(140, 40, 20);
+    const texture_t iris = active.iris[eye];
+    const texture_t sclera = active.sclera[eye];
     for (int row = first_row; row < first_row + LCD_STRIPE_ROWS; ++row) {
         const int y = LCD_SIZE - 1 - row;
         for (int x = 0; x < LCD_SIZE; ++x) {
@@ -382,7 +477,7 @@ void m4_eyes_render(unsigned eye, int first_row, uint16_t *pixels)
                 frame->min_y[x] < frame->max_y[x] && point.x != INT16_MIN) {
                 const int mx = point.x + frame->x;
                 const int my = point.y + frame->y;
-                color = back;
+                color = active.background[eye];
                 if ((unsigned)mx < MAP_SIZE && (unsigned)my < MAP_SIZE) {
                     const polar_t polar = polar_map[my][mx];
                     if (polar.distance >= 0) {
@@ -392,7 +487,7 @@ void m4_eyes_render(unsigned eye, int first_row, uint16_t *pixels)
                     } else if (polar.distance > -128) {
                         const int tx = polar.angle * iris.width / ANGLE_STEPS;
                         const int ty = -polar.distance * frame->pupil_scale / 32768;
-                        color = ty < iris.height ? iris.pixels[ty * iris.width + tx] : 0;
+                        color = ty < iris.height ? iris.pixels[ty * iris.width + tx] : active.pupil[eye];
                     }
                 }
             }

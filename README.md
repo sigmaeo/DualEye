@@ -41,10 +41,24 @@ The two GC9A01A controllers share the 80 MHz SPI2 bus. The firmware renders the 
 
 The port runs the autonomous animation with the embedded Hazel profile. The original project documents USB file access, additional Adafruit profiles, and M4SK-specific sensor and audio features. [Adafruit MONSTER M4SK](https://learn.adafruit.com/adafruit-monster-m4sk-eyes)
 
+## Blink sound
+
+The firmware plays a short sound when both lids start to close. Connect a speaker to the board's two-pin speaker header. Playback uses the ES8311 codec and an independent I²S task. ESP-IDF fetches the pinned Espressif codec driver from its component registry on the first build. [Waveshare board documentation](https://docs.waveshare.com/ESP32-S3-DualEye-LCD-1.28) · [ESP Codec Device](https://components.espressif.com/components/espressif/esp_codec_dev/versions/1.6.2/readme)
+
+The public build plays a built-in chirp. To use the optional **Cartoon Blinking** effect by **DRAGON-STUDIO**, download the MP3 from Pixabay and save it as `_geheim/dragon-studio-cartoon-blinking-372481.mp3`. With FFmpeg on your PATH, run the following from the project directory. The conversion trims leading and trailing silence and writes 16-bit mono PCM at 16 kHz. [Original sound on Pixabay](https://pixabay.com/de/sound-effects/film-spezialeffekte-cartoon-blinking-372481/)
+
+```powershell
+ffmpeg -n -i _geheim/dragon-studio-cartoon-blinking-372481.mp3 -af "atrim=start=0.06:end=0.60" -ac 1 -ar 16000 -f s16le _geheim/blink.pcm
+idf.py -p COM15 reconfigure flash
+```
+
+The Pixabay recording is under the Pixabay Content License. Keep both audio files in the Git-ignored `_geheim/` directory and link to the original page when sharing the project. Build public firmware with the built-in sound if you want to ship a release without the Pixabay recording. [Pixabay Content License](https://pixabay.com/service/terms/)
+
 ## Sources and licenses
 
 - **Adafruit M4_Eyes (MIT)**. The ported logic in `main/m4_eyes.c` is based on code by Phillip Burgess (© 2019 for Adafruit Industries). The files in `main/assets/hazel/` are verbatim copies from the same MIT-licensed source repository. Include the MIT license text and the redistribution notices from the original README when redistributing. [MIT license](licenses/Adafruit-MIT.txt) · [Original notices](licenses/Adafruit-M4-Eyes.md) · [Source revision](https://github.com/adafruit/Adafruit_Learning_System_Guides/tree/a77e51944f75e88f16cfbbb6b6dbdf5d5825de93/M4_Eyes)
 - **Espressif GC9A01 2.0.4 (Apache-2.0)**. The driver sources and copyright notices come from ESP-BSP. The local `CMakeLists.txt` was adapted for a standalone build with ESP-IDF 6.1. [Apache-2.0 license](components/esp_lcd_gc9a01/LICENSE) · [Source revision](https://github.com/espressif/esp-bsp/tree/618b05297dae1aa3fab986d5ca7b89b328e1919a/components/lcd/esp_lcd_gc9a01)
+- **ESP Codec Device 1.6.2 (Apache-2.0)**. The managed component drives the ES8311 speaker output. [License](https://github.com/espressif/esp-adf/blob/af7b72fb2b73d4f513d3cede01c13518ab216735/components/esp_codec_dev/LICENSE)
 - **ESP-IDF and runtime libraries**. Install ESP-IDF separately. When publishing firmware binaries, include the license texts and any applicable notices for the components shipped in that release, including any bundled bootloader and runtime code. Use `idf.py sbom-create` to generate a component inventory as a starting point for the review. [ESP-IDF license](https://github.com/espressif/esp-idf/blob/v6.1.1/LICENSE) · [ESP-IDF SBOM](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/tools/idf-sbom.html)
 
-The vendor documents in `docs/` are local references. The build uses the graphics in `main/assets/hazel/`. The vendor links on this page provide the hardware references for the public source repository.
+The build uses the graphics in `main/assets/hazel/`. The vendor links on this page provide the hardware references for the public source repository.
