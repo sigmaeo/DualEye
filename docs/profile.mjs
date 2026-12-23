@@ -3,6 +3,7 @@ import { crc32, pathName, readZip, writeZip } from './zip.mjs';
 export const MAX_PROFILE = 2 * 1024 * 1024;
 export const SOUND_RATE = 16000;
 export const SOUND_SECONDS = 10;
+const MAX_SOURCE_FRAMES = SOUND_RATE * 300;
 export const ASSETS = [
   { key: 'irisTexture', label: 'iris', sample: 'iris.bmp' },
   { key: 'scleraTexture', label: 'sclera', sample: 'sclera.bmp' },
@@ -85,6 +86,8 @@ export function setAsset(project, asset, file) {
 export function setSound(project, wave) {
   const settings = soundSettings(project.config);
   const previous = resolveFile(project, settings.file);
+  delete settings.start;
+  delete settings.end;
   if (wave) {
     settings.file = 'workshop-sound.wav';
     project.files.set(folder(project.path) + settings.file, wave);
@@ -151,6 +154,7 @@ export function readyProfile(project) {
   const irisRadius = integer(config.irisRadius ?? 60, 1, radius - 1);
   const defaultPupil = color(config.pupilColor, [0, 0, 0]);
   const defaultBackground = color(config.backColor, [140, 40, 20]);
+  const eyelidColor = color(config.eyelidColor, [0, 0, 0]);
   const colors = ['left', 'right'].flatMap(eye => [
     color(config[eye]?.pupilColor, defaultPupil),
     color(config[eye]?.backColor, defaultBackground),
@@ -175,25 +179,49 @@ export function readyProfile(project) {
   if (!Number.isFinite(audio.pause) || audio.pause < 0 || audio.pause > 600) throw new Error('configValues');
   const sound = resolveFile(project, audio.file);
   if (audio.file && !sound) throw new Error('fileMissing');
-  const pcm = sound ? wavePCM(sound.bytes) : null;
-  return { radius, irisRadius, colors, bitmaps, audio, pcm };
+  const source = sound ? wavePCM(sound.bytes) : null;
+  const duration = source ? source.length / (SOUND_RATE * 2) : 0;
+  const start = source ? audio.start ?? 0 : 0;
+  const end = source ? audio.end ?? duration : 0;
+  const first = Math.round(start * SOUND_RATE);
+  const last = Math.round(end * SOUND_RATE);
+  if (source && (!Number.isFinite(start) || !Number.isFinite(end) ||
+      start < 0 || end > duration || first >= last)) throw new Error('cropInvalid');
+  const pcm = source ? source.subarray(first * 2, last * 2) : null;
+  return { radius, irisRadius, colors, eyelidColor, bitmaps, audio, pcm, duration, start, end };
+}
+
+function writeTuning(bytes, offset, profile) {
+  const view = new DataView(bytes.buffer);
+  view.setUint16(offset, profile.radius, true);
+  view.setUint16(offset + 2, profile.irisRadius, true);
+  bytes.set(profile.colors.flat(), offset + 4);
+}
+
+function writeSound(bytes, offset, profile) {
+  bytes[offset] = Number(profile.audio.enabled);
+  bytes[offset + 1] = profile.audio.volume;
+  new DataView(bytes.buffer).setUint32(offset + 4, Math.round(profile.audio.pause * 1000), true);
+}
+
+function checkDeviceSound(profile) {
+  if (profile.pcm?.length > SOUND_RATE * 2 * SOUND_SECONDS) throw new Error('soundDuration');
 }
 
 export function profilePacket(profile) {
+  checkDeviceSound(profile);
   const files = [...profile.bitmaps.map(bitmap => bitmap?.bytes), profile.pcm];
-  const length = 72 + files.reduce((total, bytes) => total + (bytes?.length ?? 0), 0);
+  const header = profile.eyelidColor.some(Boolean) ? 76 : 72;
+  const length = header + files.reduce((total, bytes) => total + (bytes?.length ?? 0), 0);
   if (length > MAX_PROFILE) throw new Error('profileTooLarge');
   const bytes = new Uint8Array(length);
   const view = new DataView(bytes.buffer);
-  bytes.set(encoder.encode('CWP1'));
+  bytes.set(encoder.encode(header === 76 ? 'CWP2' : 'CWP1'));
   view.setUint32(4, length, true);
-  view.setUint16(12, profile.radius, true);
-  view.setUint16(14, profile.irisRadius, true);
-  bytes.set(profile.colors.flat(), 16);
-  bytes[28] = Number(profile.audio.enabled);
-  bytes[29] = profile.audio.volume;
-  view.setUint32(32, Math.round(profile.audio.pause * 1000), true);
-  let cursor = 72;
+  writeTuning(bytes, 12, profile);
+  writeSound(bytes, 28, profile);
+  if (header === 76) bytes.set(profile.eyelidColor, 72);
+  let cursor = header;
   files.forEach((file, index) => {
     if (!file) return;
     view.setUint32(36 + index * 4, file.length, true);
@@ -202,6 +230,50 @@ export function profilePacket(profile) {
   });
   view.setUint32(8, crc32(bytes.subarray(12)), true);
   return bytes;
+}
+
+export function patchPacket(profile, part) {
+  let body;
+  if (part === 'tuning') {
+    part = 8;
+    body = new Uint8Array(19);
+    writeTuning(body, 0, profile);
+    body.set(profile.eyelidColor, 16);
+  } else if (part === 'sound') {
+    part = 9;
+    checkDeviceSound(profile);
+    body = new Uint8Array(8 + (profile.pcm?.length ?? 0));
+    writeSound(body, 0, profile);
+    if (profile.pcm) body.set(profile.pcm, 8);
+  } else {
+    body = profile.bitmaps[part]?.bytes ?? new Uint8Array();
+  }
+  const bytes = new Uint8Array(12 + body.length);
+  if (bytes.length > MAX_PROFILE) throw new Error('profileTooLarge');
+  bytes.set(encoder.encode('CWD1'));
+  bytes[8] = part;
+  bytes.set(body, 12);
+  new DataView(bytes.buffer).setUint32(4, crc32(bytes.subarray(8)), true);
+  return bytes;
+}
+
+export async function compressedPacket(bytes) {
+  if (typeof CompressionStream === 'undefined' || bytes.length < 128) return bytes;
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'));
+  const packed = new Uint8Array(await new Response(stream).arrayBuffer());
+  if (packed.length + 8 >= bytes.length) return bytes;
+  const envelope = new Uint8Array(packed.length + 8);
+  envelope.set(encoder.encode('CWZ1'));
+  new DataView(envelope.buffer).setUint32(4, bytes.length, true);
+  envelope.set(packed, 8);
+  return envelope;
+}
+
+export function backupName(date = new Date()) {
+  const [month, day, hour, minute, second] = [
+    date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds(),
+  ].map(value => String(value).padStart(2, '0'));
+  return `${date.getFullYear()}.${month}.${day}_${hour}.${minute}.${second}_DualEye-Backup.ZIP`;
 }
 
 export async function makeTemplate() {
@@ -233,7 +305,8 @@ export async function importProject(bytes, filename) {
   const [path] = candidates;
   const config = openConfig(files.get(path));
   files.delete(path);
-  const project = { name: filename.replace(/\.zip$/i, ''), path, config, files };
+  const name = filename.replace(/\.zip$/i, '');
+  const project = { name, lastZip: name, path, config, files };
   readyProfile(project);
   return project;
 }
@@ -252,15 +325,15 @@ function wavePCM(bytes) {
       view.getUint16(20, true) !== 1 || view.getUint16(22, true) !== 1 ||
       view.getUint32(24, true) !== SOUND_RATE || view.getUint16(34, true) !== 16 ||
       view.getUint32(36) !== 0x64617461 || view.getUint32(40, true) !== bytes.length - 44 ||
-      bytes.length % 2 || bytes.length - 44 > SOUND_RATE * 2 * SOUND_SECONDS) {
+      bytes.length % 2 || bytes.length - 44 > MAX_SOURCE_FRAMES * 2) {
     throw new Error('soundInvalid');
   }
   return bytes.subarray(44);
 }
 
-function wrapPCM(pcm) {
-  if (!pcm.length || pcm.length % 2 || pcm.length > SOUND_RATE * 2 * SOUND_SECONDS) {
-    throw new Error('soundDuration');
+export function wrapPCM(pcm) {
+  if (!pcm.length || pcm.length % 2 || pcm.length > MAX_SOURCE_FRAMES * 2) {
+    throw new Error('soundSourceTooLarge');
   }
   const wave = new Uint8Array(44 + pcm.length);
   const data = new DataView(wave.buffer);
@@ -281,7 +354,7 @@ function wrapPCM(pcm) {
 }
 
 export async function normalizeSound(file) {
-  if (file.size > 12 * 1024 * 1024) throw new Error('soundDuration');
+  if (file.size > 12 * 1024 * 1024) throw new Error('soundSourceTooLarge');
   const bytes = await file.arrayBuffer();
   if (/\.pcm$/i.test(file.name)) return wrapPCM(new Uint8Array(bytes));
   let audio;
@@ -290,7 +363,7 @@ export async function normalizeSound(file) {
   } catch {
     throw new Error('soundInvalid');
   }
-  if (audio.length < 1 || audio.length > SOUND_RATE * SOUND_SECONDS) throw new Error('soundDuration');
+  if (audio.length < 1 || audio.length > MAX_SOURCE_FRAMES) throw new Error('soundSourceTooLarge');
   const pcm = new DataView(new ArrayBuffer(audio.length * 2));
   const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
   for (let frame = 0; frame < audio.length; ++frame) {

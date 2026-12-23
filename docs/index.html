@@ -12,7 +12,7 @@
 <body>
   <header class="site-header">
     <div class="shell header-layout">
-      <a class="brand" href="#preview" aria-label="Creature Workshop">
+      <a class="brand" href="#home" aria-label="Creature Workshop">
         <img src="./workshop.svg" width="39" height="39" alt="">
         <span>Creature <strong>Workshop</strong></span>
       </a>
@@ -24,13 +24,25 @@
   </header>
 
   <main class="shell">
-    <nav class="tabs" aria-label="Workshop" data-label="navigation">
-      <a href="#preview" id="tab-preview" data-text="preview" aria-current="page">Vorschau</a>
-      <a href="#files" id="tab-files" data-text="files">Dateien</a>
-      <a href="#settings" id="tab-settings" data-text="settings">Einstellungen</a>
+    <div id="back-home" class="back-home" hidden>
+      <a href="#home"><span aria-hidden="true">←</span> <span data-text="home">Startseite</span></a>
+    </div>
+    <section id="panel-home" aria-label="Creature Workshop">
+      <div class="home-grid">
+        <a class="home-card home-workshop" href="#preview"><span aria-hidden="true" class="home-icon">◉◉</span><span data-text="workshop">Workshop</span></a>
+        <a class="home-card" href="#sound"><span aria-hidden="true" class="home-icon">♫</span><span data-text="soundPage">Sound</span></a>
+        <a class="home-card" href="#remote"><span aria-hidden="true" class="home-icon">✥</span><span data-text="remote">Fernsteuerung</span></a>
+        <a class="home-card" href="#backup"><span aria-hidden="true" class="home-icon">⇅</span><span data-text="backup">Backup</span></a>
+        <a class="home-card" href="#settings"><span aria-hidden="true" class="home-icon">⚙</span><span data-text="settings">Einstellungen</span></a>
+      </div>
+    </section>
+    <nav class="tabs" id="workshop-tabs" aria-label="Workshop" data-label="navigation" hidden>
+      <a href="#preview" id="tab-preview" data-text="preview">Vorschau</a>
+      <a href="#look" id="tab-look" data-text="look">Look</a>
+      <a href="#tuning" id="tab-tuning" data-text="tweaks">Tuning</a>
     </nav>
 
-    <section id="panel-preview" aria-labelledby="preview-title">
+    <section id="panel-preview" aria-labelledby="preview-title" hidden>
       <div class="heading">
         <h1 id="preview-title" data-text="previewTitle">Augenvorschau</h1>
         <span class="profile-name" id="profile-name">Hazel</span>
@@ -47,22 +59,18 @@
           </figure>
         </div>
         <div class="gaze" role="group" aria-label="Blickrichtung" data-label="gaze">
-          <button type="button" data-gaze="-31" aria-pressed="false" aria-label="Nach links schauen" data-label="lookLeft">←</button>
-          <button type="button" data-gaze="0" aria-pressed="true" data-text="straight">Geradeaus</button>
-          <button type="button" data-gaze="31" aria-pressed="false" aria-label="Nach rechts schauen" data-label="lookRight">→</button>
+          <button type="button" data-gaze="-62" aria-pressed="false" aria-label="Weit nach links schauen" data-label="lookFarLeft">&lt;&lt;</button>
+          <button type="button" data-gaze="-31" aria-pressed="false" aria-label="Nach links schauen" data-label="lookLeft">&lt;</button>
+          <button type="button" data-gaze="0" aria-pressed="true" aria-label="Geradeaus" data-label="straight"><span aria-hidden="true">◉◉</span></button>
+          <button type="button" data-gaze="31" aria-pressed="false" aria-label="Nach rechts schauen" data-label="lookRight">&gt;</button>
+          <button type="button" data-gaze="62" aria-pressed="false" aria-label="Weit nach rechts schauen" data-label="lookFarRight">&gt;&gt;</button>
         </div>
       </div>
-      <div class="project-actions">
-        <button type="button" id="open-zip" class="button secondary" data-text="openZip">ZIP öffnen</button>
-        <button type="button" id="save-zip" class="button secondary" data-text="saveZip" disabled>ZIP speichern</button>
-      </div>
+      <button type="button" class="button primary page-upload" data-send="full" data-text="upload" disabled>Auf DualEye laden</button>
     </section>
 
-    <section id="panel-files" aria-labelledby="files-title" hidden>
-      <div class="heading">
-        <h1 id="files-title" data-text="filesTitle">Augendateien</h1>
-        <button type="button" id="template-zip" class="button secondary small" data-text="templateZip">Hazel-Vorlage als ZIP</button>
-      </div>
+    <section id="panel-look" aria-labelledby="look-title" hidden>
+      <div class="heading"><h1 id="look-title" data-text="look">Look</h1></div>
       <p class="description" data-text="filesHint">Lade die BMP-Vorlagen in dein Zeichenprogramm und ersetze hier die gewünschten Augenteile.</p>
       <div id="shared-assets" class="asset-grid"></div>
       <details class="section-card">
@@ -71,80 +79,126 @@
       </details>
     </section>
 
+    <section id="panel-tuning" aria-labelledby="tuning-title" hidden>
+      <div class="heading"><h1 id="tuning-title" data-text="tweaks">Tuning</h1></div>
+      <button type="button" class="button primary page-upload top-upload" data-send="tuning" data-text="upload" disabled>Auf DualEye laden</button>
+      <section class="section-card" aria-labelledby="shape-title">
+        <h2 id="shape-title" data-text="shape">Augenform und Farben</h2>
+        <div class="field-grid" id="eye-settings">
+          <label><span data-text="eyeRadius">Augenradius</span><input type="number" id="eye-radius" min="100" max="150" step="1" inputmode="numeric"></label>
+          <label><span data-text="irisRadius">Irisradius</span><input type="number" id="iris-radius" min="1" max="124" step="1" inputmode="numeric"></label>
+        </div>
+        <details class="eye-colors">
+          <summary data-text="perEyeColors">Eigene Farben pro Auge</summary>
+          <fieldset>
+            <legend data-text="eyeLeft">Linkes Auge</legend>
+            <div class="field-grid" id="left-colors"></div>
+            <button type="button" class="button quiet small" id="left-reset" data-text="useSharedColors">Gemeinsame Farben übernehmen</button>
+          </fieldset>
+          <fieldset>
+            <legend data-text="eyeRight">Rechtes Auge</legend>
+            <div class="field-grid" id="right-colors"></div>
+            <button type="button" class="button quiet small" id="right-reset" data-text="useSharedColors">Gemeinsame Farben übernehmen</button>
+          </fieldset>
+        </details>
+        <p id="config-notice" class="description" hidden></p>
+      </section>
+    </section>
+
+    <section id="panel-sound" aria-labelledby="sound-page-title" hidden>
+      <div class="heading"><h1 id="sound-page-title" data-text="soundPage">Sound</h1></div>
+      <section class="section-card" aria-labelledby="sound-title">
+        <h2 id="sound-title" data-text="sound">Blinzelton</h2>
+        <label class="switch-row">
+          <span data-text="soundEnabled">Beim Blinzeln abspielen</span>
+          <input id="sound-enabled" type="checkbox" role="switch" checked>
+        </label>
+        <div class="range-field">
+          <label for="sound-volume" data-text="volume">Lautstärke</label>
+          <output id="sound-volume-value" for="sound-volume">60 %</output>
+          <input id="sound-volume" type="range" min="0" max="100" value="60">
+        </div>
+        <label class="pause-field">
+          <span data-text="pause">Pause nach dem Abspielen (s)</span>
+          <input type="number" id="sound-pause" min="0" max="600" step="0.1" value="0" inputmode="decimal">
+        </label>
+        <p class="description" data-text="pauseHint">Bei 0 s kann jedes Blinzeln den Ton auslösen.</p>
+        <div class="sound-file">
+          <span id="sound-name" data-text="deviceSound">Standardton der Firmware</span>
+          <audio id="sound-player" preload="none" hidden></audio>
+          <div class="file-actions">
+            <button type="button" class="button secondary small" id="select-sound" data-text="selectSound">Ton wählen</button>
+            <button type="button" class="button quiet small" id="remove-sound" data-text="remove" hidden>Entfernen</button>
+          </div>
+          <div id="sound-crop" hidden>
+            <div class="crop-grid">
+              <label><span data-text="cropStart">Start (s)</span><input type="number" id="crop-start" min="0" step="any" inputmode="decimal"></label>
+              <label><span data-text="cropEnd">Ende (s)</span><input type="number" id="crop-end" min="0" step="any" inputmode="decimal"></label>
+              <button type="button" id="crop-reset" class="button secondary small" data-text="reset">Reset</button>
+            </div>
+            <button type="button" id="play-sound" class="button secondary small sound-play"><span aria-hidden="true" id="play-icon">▶</span> <span id="play-label" data-text="play">Anhören</span></button>
+          </div>
+          <p class="description" data-text="soundHint">WAV, MP3, Ogg oder 16-kHz-Mono-PCM. Der Ausschnitt fürs Gerät darf bis zu zehn Sekunden lang sein.</p>
+        </div>
+      </section>
+      <button type="button" class="button primary page-upload" data-send="sound" data-text="upload" disabled>Auf DualEye laden</button>
+    </section>
+
+    <section id="panel-remote" aria-labelledby="remote-title" hidden>
+      <div class="heading"><h1 id="remote-title" data-text="remote">Fernsteuerung</h1></div>
+      <div class="section-card remote-card">
+        <div class="file-actions" role="group" data-label="remoteMode" aria-label="Steuerungsmodus">
+          <button type="button" class="button secondary" data-mode="0" aria-pressed="true" data-text="automatic">Automatik</button>
+          <button type="button" class="button secondary" data-mode="1" aria-pressed="false" data-text="together">Gemeinsam</button>
+          <button type="button" class="button secondary" data-mode="2" aria-pressed="false" data-text="separate">Getrennt</button>
+        </div>
+        <p id="remote-status" class="description" role="status" data-text="remoteConnect">Verbinde DualEye, um es live zu steuern.</p>
+        <div id="remote-pads" class="remote-pads" hidden>
+          <div class="remote-eye" data-pad-group="3">
+            <div class="touch-pad" tabindex="0" role="group" data-mask="3" data-label="bothGaze" aria-label="Blickfeld für beide Augen"><span></span></div>
+            <button type="button" class="button secondary" data-blink="3" data-text="blink">Blinzeln</button>
+          </div>
+          <div class="remote-eye" data-pad-group="1" hidden>
+            <div class="touch-pad" tabindex="0" role="group" data-mask="1" data-label="eyeLeft" aria-label="Linkes Auge"><span></span></div>
+            <button type="button" class="button secondary" data-blink="1" data-text="blinkLeft">Links blinzeln</button>
+          </div>
+          <div class="remote-eye" data-pad-group="2" hidden>
+            <div class="touch-pad" tabindex="0" role="group" data-mask="2" data-label="eyeRight" aria-label="Rechtes Auge"><span></span></div>
+            <button type="button" class="button secondary" data-blink="2" data-text="blinkRight">Rechts blinzeln</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-backup" aria-labelledby="backup-title" hidden>
+      <div class="heading"><h1 id="backup-title" data-text="backup">Backup</h1></div>
+      <div class="section-card backup-card">
+        <div><p class="description" data-text="lastZip">Zuletzt geöffnet</p><p id="last-zip">–</p></div>
+        <div class="file-actions">
+          <button type="button" id="open-zip" class="button secondary" data-text="openZip">ZIP öffnen</button>
+          <button type="button" id="save-zip" class="button secondary" data-text="saveZip" disabled>ZIP speichern</button>
+        </div>
+        <button type="button" id="template-zip" class="button secondary" data-text="templateZip">Öffne Vorlage ZIP</button>
+      </div>
+    </section>
+
     <section id="panel-settings" aria-labelledby="settings-title" hidden>
       <div class="heading"><h1 id="settings-title" data-text="settings">Einstellungen</h1></div>
-      <div class="settings-grid">
-        <section class="section-card" aria-labelledby="shape-title">
-          <h2 id="shape-title" data-text="shape">Augenform und Farben</h2>
-          <div class="field-grid" id="eye-settings">
-            <label><span data-text="eyeRadius">Augenradius</span><input type="number" id="eye-radius" min="100" max="150" step="1" inputmode="numeric"></label>
-            <label><span data-text="irisRadius">Irisradius</span><input type="number" id="iris-radius" min="1" max="124" step="1" inputmode="numeric"></label>
-            <label><span data-text="pupil">Pupillenfarbe</span><input type="color" id="pupil-color"></label>
-            <label><span data-text="background">Hintergrundfarbe</span><input type="color" id="back-color"></label>
-          </div>
-          <details class="eye-colors">
-            <summary data-text="perEyeColors">Eigene Farben pro Auge</summary>
-            <fieldset>
-              <legend data-text="eyeLeft">Linkes Auge</legend>
-              <div class="field-grid">
-                <label><span data-text="pupil">Pupillenfarbe</span><input type="color" id="left-pupil"></label>
-                <label><span data-text="background">Hintergrundfarbe</span><input type="color" id="left-background"></label>
-              </div>
-              <button type="button" class="button quiet small" id="left-reset" data-text="useSharedColors">Gemeinsame Farben übernehmen</button>
-            </fieldset>
-            <fieldset>
-              <legend data-text="eyeRight">Rechtes Auge</legend>
-              <div class="field-grid">
-                <label><span data-text="pupil">Pupillenfarbe</span><input type="color" id="right-pupil"></label>
-                <label><span data-text="background">Hintergrundfarbe</span><input type="color" id="right-background"></label>
-              </div>
-              <button type="button" class="button quiet small" id="right-reset" data-text="useSharedColors">Gemeinsame Farben übernehmen</button>
-            </fieldset>
-          </details>
-          <p id="config-notice" class="description" hidden></p>
-        </section>
-        <section class="section-card" aria-labelledby="sound-title">
-          <h2 id="sound-title" data-text="sound">Blinzelton</h2>
-          <label class="switch-row">
-            <span data-text="soundEnabled">Beim Blinzeln abspielen</span>
-            <input id="sound-enabled" type="checkbox" role="switch" checked>
-          </label>
-          <div class="range-field">
-            <label for="sound-volume" data-text="volume">Lautstärke</label>
-            <output id="sound-volume-value" for="sound-volume">60 %</output>
-            <input id="sound-volume" type="range" min="0" max="100" value="60">
-          </div>
-          <label class="pause-field">
-            <span data-text="pause">Pause nach dem Abspielen (s)</span>
-            <input type="number" id="sound-pause" min="0" max="600" step="0.1" value="0" inputmode="decimal">
-          </label>
-          <p class="description" data-text="pauseHint">Bei 0 s kann jedes Blinzeln den Ton auslösen.</p>
-          <div class="sound-file">
-            <span id="sound-name" data-text="deviceSound">Standardton der Firmware</span>
-            <audio id="sound-player" controls preload="metadata" hidden></audio>
-            <div class="file-actions">
-              <button type="button" class="button secondary small" id="select-sound" data-text="selectSound">Ton wählen</button>
-              <button type="button" class="button quiet small" id="remove-sound" data-text="remove" hidden>Entfernen</button>
-            </div>
-            <p class="description" data-text="soundHint">Bis 10 Sekunden. WAV, MP3, Ogg oder 16-kHz-Mono-PCM.</p>
-          </div>
-        </section>
-        <section class="section-card" aria-labelledby="browser-title">
-          <h2 id="browser-title" data-text="browser">Browser</h2>
-          <label class="language">
-            <span data-text="language">Sprache</span>
-            <select id="language"><option value="de">Deutsch</option><option value="en">English</option></select>
-          </label>
-          <div class="storage">
-            <button type="button" id="persist" class="button secondary small" data-text="persist">Dauerspeicher beantragen</button>
-            <p id="storage-status" class="description" role="status" data-text="storageHint">Das aktuelle Profil wird auf diesem Gerät im Browser gespeichert.</p>
-          </div>
-        </section>
-      </div>
+      <section class="section-card" aria-labelledby="browser-title">
+        <h2 id="browser-title" data-text="browser">Browser</h2>
+        <label class="language">
+          <span data-text="language">Sprache</span>
+          <select id="language"><option value="de">Deutsch</option><option value="en">English</option></select>
+        </label>
+        <div class="storage">
+          <button type="button" id="persist" class="button secondary small" data-text="persist">Dauerspeicher beantragen</button>
+          <p id="storage-status" class="description" role="status" data-text="storageHint">Das aktuelle Profil wird auf diesem Gerät im Browser gespeichert.</p>
+        </div>
+      </section>
     </section>
   </main>
 
-  <footer class="upload-bar">
+  <footer class="upload-bar" id="footer" hidden>
     <div class="shell upload-content">
       <div class="upload-status">
         <p id="message" role="status" aria-live="polite"></p>
@@ -152,7 +206,7 @@
       </div>
       <div class="upload-actions">
         <button type="button" class="button quiet" id="cancel-upload" data-text="cancel" hidden>Abbrechen</button>
-        <button type="button" class="button primary" id="upload" data-text="upload" disabled>Auf DualEye laden</button>
+        <button type="button" class="button primary" id="jump-preview" data-text="preview" hidden>Vorschau</button>
       </div>
     </div>
   </footer>
@@ -166,6 +220,19 @@
     <p class="description" id="device-message" role="status"></p>
     <button type="button" class="button primary" id="choose-device" data-text="chooseDevice">Gerät auswählen</button>
     <button type="button" class="button secondary" id="disconnect" data-text="disconnect" hidden>Verbindung trennen</button>
+  </dialog>
+
+  <dialog id="color-dialog" aria-labelledby="color-title">
+    <form method="dialog" class="dialog-heading">
+      <h2 id="color-title"></h2>
+      <button class="dismiss" type="submit" data-label="close" aria-label="Schließen">×</button>
+    </form>
+    <div id="color-area" class="color-area" aria-hidden="true"><span id="color-target"></span></div>
+    <input id="hue" class="hue" type="range" min="0" max="359" value="0" data-label="hue" aria-label="Farbton">
+    <label class="hex-row" for="hex"><span>HEX</span><input id="hex" maxlength="7" autocomplete="off" spellcheck="false"></label>
+    <p class="palette-label" data-text="palette">Farbtabelle</p><div id="palette" class="palette"></div>
+    <p class="palette-label" data-text="recentColors">Zuletzt verwendet</p><div id="recent-colors" class="palette"></div>
+    <button type="button" id="apply-color" class="button primary" data-text="apply">Übernehmen</button>
   </dialog>
 
   <input type="file" id="zip-file" accept=".zip,application/zip" hidden>

@@ -22,12 +22,20 @@ enum {
     WINDOW_MS = 120000,
     HOLD_US = 1500000,
     MAX_PACKET = 244,
+    BOTH_EYES = (1 << LCD_COUNT) - 1,
 };
 // Transfer states occupy values 0–5 on the wire.
 typedef enum {
     STATE_IDLE, STATE_PREPARING, STATE_RECEIVING, STATE_COMMITTING, STATE_SAVED, STATE_FAILED,
 } transfer_state_t;
-enum { PING, BEGIN, DATA, COMMIT, ABORT };
+// Appended to the existing encrypted command characteristic without changing its status reply.
+// 05 mode (0 auto, 1 together, 2 separate)
+// 06 eye-mask x:i16le y:i16le, in -1000..1000 with positive axes right/down
+// 07 eye-mask [close-ms:u16le], with optional duration (default 55 ms)
+// 08 capability probe, acknowledged on firmware with live control
+// 09 capability probe for CWP2 full profiles, CWD1 updates and CWZ1 compression
+// Eye mask: 1 left, 2 right, 3 both. Together mode accepts only 3.
+enum { PING, BEGIN, DATA, COMMIT, ABORT, LIVE_MODE, LIVE_GAZE, LIVE_BLINK, LIVE_PROBE, PROFILE_PROBE };
 
 #define WORKSHOP_UUID(id) BLE_UUID128_INIT(0x10, 0x9a, 0x91, 0x20, 0xbc, 0x75, 0xe9, 0xb3, \
                                           0x44, 0x4b, 0xc3, 0xaf, id, 0x61, 0x09, 0x7d)
@@ -40,6 +48,7 @@ static SemaphoreHandle_t transfer_lock;
 static transfer_state_t state;
 static size_t declared_size, received_size;
 static bool work_claimed, abandoned;
+static m4_eyes_control_t live_control;
 static uint16_t connection = BLE_HS_CONN_HANDLE_NONE;
 static uint8_t address_type;
 static int64_t window_end;
@@ -52,6 +61,17 @@ static uint32_t read_u32(const uint8_t *bytes)
            (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
 }
 
+static unsigned read_u16(const uint8_t *bytes)
+{
+    return bytes[0] | (unsigned)bytes[1] << 8;
+}
+
+static int read_i16(const uint8_t *bytes)
+{
+    const unsigned value = read_u16(bytes);
+    return value < 0x8000 ? (int)value : (int)value - 0x10000;
+}
+
 static void reset_transfer(void)
 {
     if (work_claimed) {
@@ -59,6 +79,38 @@ static void reset_transfer(void)
     } else {
         state = STATE_IDLE;
     }
+}
+
+static void set_live_mode(m4_eyes_mode_t mode)
+{
+    if (mode == live_control.mode) {
+        return;
+    }
+    if (mode == M4_EYES_AUTO) {
+        live_control = (m4_eyes_control_t){.mode_changed = true};
+    } else {
+        if (mode == M4_EYES_LIVE_TOGETHER) {
+            const m4_eyes_position_t left = live_control.position[0];
+            const m4_eyes_position_t right = live_control.position[1];
+            live_control.position[0] = live_control.position[1] = (m4_eyes_position_t){
+                (left.x + right.x) / 2, (left.y + right.y) / 2,
+            };
+        }
+        live_control.mode = mode;
+        live_control.mode_changed = true;
+        for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
+            live_control.blink_close_ms[eye] = 0;
+        }
+    }
+    ESP_LOGI(TAG, "Eye control: %s", mode == M4_EYES_AUTO ? "automatic" :
+             mode == M4_EYES_LIVE_TOGETHER ? "live together" : "live separate");
+}
+
+static bool live_eye_mask(unsigned mask)
+{
+    return mask && mask <= BOTH_EYES &&
+           (live_control.mode == M4_EYES_LIVE_SEPARATE ||
+            (live_control.mode == M4_EYES_LIVE_TOGETHER && mask == BOTH_EYES));
 }
 
 static bool command(const uint8_t *packet, size_t length)
@@ -98,6 +150,47 @@ static bool command(const uint8_t *packet, size_t length)
         }
         reset_transfer();
         return true;
+    case LIVE_MODE:
+        if (length != 2 || packet[1] > M4_EYES_LIVE_SEPARATE) {
+            return false;
+        }
+        set_live_mode(packet[1]);
+        return true;
+    case LIVE_GAZE: {
+        if (length != 6 || !live_eye_mask(packet[1])) {
+            return false;
+        }
+        const int x = read_i16(packet + 2);
+        const int y = read_i16(packet + 4);
+        if (x < -M4_EYES_GAZE_LIMIT || x > M4_EYES_GAZE_LIMIT ||
+            y < -M4_EYES_GAZE_LIMIT || y > M4_EYES_GAZE_LIMIT) {
+            return false;
+        }
+        for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
+            if (packet[1] & (1u << eye)) {
+                live_control.position[eye] = (m4_eyes_position_t){x, y};
+            }
+        }
+        return true;
+    }
+    case LIVE_BLINK: {
+        if ((length != 2 && length != 4) || !live_eye_mask(packet[1])) {
+            return false;
+        }
+        const unsigned duration = length == 4 ? read_u16(packet + 2) : M4_EYES_BLINK_DEFAULT_MS;
+        if (duration < M4_EYES_BLINK_MIN_MS || duration > M4_EYES_BLINK_MAX_MS) {
+            return false;
+        }
+        for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
+            if (packet[1] & (1u << eye)) {
+                live_control.blink_close_ms[eye] = duration;
+            }
+        }
+        return true;
+    }
+    case LIVE_PROBE:
+    case PROFILE_PROBE:
+        return length == 1;
     default:
         return false;
     }
@@ -189,6 +282,7 @@ static void disconnect(void)
     connection = BLE_HS_CONN_HANDLE_NONE;
     xSemaphoreTake(transfer_lock, portMAX_DELAY);
     reset_transfer();
+    set_live_mode(M4_EYES_AUTO);
     xSemaphoreGive(transfer_lock);
 }
 
@@ -279,7 +373,7 @@ esp_err_t workshop_ble_init(void)
     return ESP_OK;
 }
 
-void workshop_ble_update(void)
+void workshop_ble_update(m4_eyes_control_t *control)
 {
     static int64_t pressed_at;
     static bool handled;
@@ -296,26 +390,30 @@ void workshop_ble_update(void)
 
     xSemaphoreTake(transfer_lock, portMAX_DELAY);
     const transfer_state_t operation = state;
-    const size_t size = declared_size;
-    work_claimed = operation == STATE_PREPARING || operation == STATE_COMMITTING;
-    xSemaphoreGive(transfer_lock);
-    if (operation != STATE_PREPARING && operation != STATE_COMMITTING) {
-        return;
+    if (operation == STATE_PREPARING || operation == STATE_COMMITTING) {
+        const size_t size = declared_size;
+        work_claimed = true;
+        xSemaphoreGive(transfer_lock);
+        // Erase and switch profiles between frames, outside the NimBLE host task.
+        const esp_err_t result = operation == STATE_PREPARING ?
+                                 workshop_store_begin(size) : workshop_store_commit();
+        if (result != ESP_OK) {
+            ESP_LOGW(TAG, "Profile transfer failed: %s", esp_err_to_name(result));
+        }
+        xSemaphoreTake(transfer_lock, portMAX_DELAY);
+        work_claimed = false;
+        if (abandoned) {
+            state = STATE_IDLE;
+        } else if (result != ESP_OK) {
+            state = STATE_FAILED;
+        } else {
+            state = operation == STATE_PREPARING ? STATE_RECEIVING : STATE_SAVED;
+        }
     }
-    // Erase and switch profiles between frames, outside the NimBLE host task.
-    const esp_err_t result = operation == STATE_PREPARING ?
-                             workshop_store_begin(size) : workshop_store_commit();
-    if (result != ESP_OK) {
-        ESP_LOGW(TAG, "Profile transfer failed: %s", esp_err_to_name(result));
-    }
-    xSemaphoreTake(transfer_lock, portMAX_DELAY);
-    work_claimed = false;
-    if (abandoned) {
-        state = STATE_IDLE;
-    } else if (result != ESP_OK) {
-        state = STATE_FAILED;
-    } else {
-        state = operation == STATE_PREPARING ? STATE_RECEIVING : STATE_SAVED;
+    *control = live_control;
+    live_control.mode_changed = false;
+    for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
+        live_control.blink_close_ms[eye] = 0;
     }
     xSemaphoreGive(transfer_lock);
 }

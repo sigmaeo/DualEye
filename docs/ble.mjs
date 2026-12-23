@@ -1,3 +1,5 @@
+import { compressedPacket } from './profile.mjs';
+
 const uuid = id => `7d09610${id}-afc3-4b44-b3e9-75bc20919a10`;
 const STATE = { idle: 0, preparing: 1, receiving: 2, committing: 3, saved: 4, failed: 5 };
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -33,6 +35,8 @@ export class WorkshopLink {
       // Start the encrypted link and any Android pairing prompt before uploading.
       await this.control.writeValueWithResponse(Uint8Array.of(0));
       await this.readStatus();
+      this.supportsLive = await this.probe(8);
+      this.supportsParts = await this.probe(9);
     } catch (error) {
       this.close();
       throw new Error(error.message === 'protocolError' ? 'protocolError' : 'connectionError');
@@ -45,6 +49,45 @@ export class WorkshopLink {
     this.device = null;
     this.control = null;
     this.status = null;
+    this.supportsLive = false;
+    this.supportsParts = false;
+  }
+
+  async probe(opcode) {
+    try {
+      await this.control.writeValueWithResponse(Uint8Array.of(opcode));
+      return true;
+    } catch (error) {
+      if (!this.connected) throw error;
+      return false;
+    }
+  }
+
+  async liveCommand(packet) {
+    if (!this.connected) throw new Error('disconnected');
+    if (!this.supportsLive) throw new Error('liveUnsupported');
+    try {
+      await this.control.writeValueWithResponse(packet);
+    } catch {
+      throw new Error(this.connected ? 'liveError' : 'disconnected');
+    }
+  }
+
+  liveMode(mode) {
+    return this.liveCommand(Uint8Array.of(5, mode));
+  }
+
+  look(mask, x, y) {
+    const packet = new DataView(new ArrayBuffer(6));
+    packet.setUint8(0, 6);
+    packet.setUint8(1, mask);
+    packet.setInt16(2, x, true);
+    packet.setInt16(4, y, true);
+    return this.liveCommand(packet);
+  }
+
+  blink(mask) {
+    return this.liveCommand(Uint8Array.of(7, mask));
   }
 
   async readStatus() {
@@ -72,6 +115,9 @@ export class WorkshopLink {
   async upload(bytes, signal, progress) {
     const status = await this.readStatus();
     if (bytes.length > status.max) throw new Error('profileTooLarge');
+    const legacy = bytes[2] === 80 && bytes[3] === 49; // CWP1
+    if (!this.supportsParts && !legacy) throw new Error('partsUnsupported');
+    if (this.supportsParts) bytes = await compressedPacket(bytes).catch(() => bytes);
     const control = this.control;
     const header = new DataView(new ArrayBuffer(5));
     header.setUint8(0, 1);

@@ -44,6 +44,7 @@ export function renderEyes(canvases, profile, gaze) {
   const upper = lid(profile.bitmaps[2], SIZE - 1);
   const lower = lid(profile.bitmaps[3], 0);
   const { radius, irisRadius } = profile;
+  const lidColor = rgb565(...profile.eyelidColor);
   const halfPi = Math.PI / 2;
   const irisMapRadius = Math.asin(irisRadius / radius) / halfPi * MAP_RADIUS;
 
@@ -52,7 +53,7 @@ export function renderEyes(canvases, profile, gaze) {
     const sclera = eyes[5 + 2 * eye] ?? eyes[1];
     const pupil = rgb565(...profile.colors[eye * 2]);
     const background = rgb565(...profile.colors[eye * 2 + 1]);
-    const offsetX = gaze + (eye === 0 ? -7 : 7);
+    const offsetX = -gaze + (eye === 0 ? -7 : 7);
     const clip = value => Math.max(0, Math.min(SIZE - 1, value));
     const gazeX = clip(CENTER + Math.trunc(-Math.sin(offsetX / MAP_RADIUS) * halfPi * radius));
     const lidX = eye === 0 ? gazeX : SIZE - 1 - gazeX;
@@ -76,8 +77,9 @@ export function renderEyes(canvases, profile, gaze) {
       for (let x = 0; x < SIZE; ++x) {
         const dx = x + 0.5 - CENTER;
         const length = Math.hypot(dx, dy);
-        let pixel = 0;
-        if (y >= bottom[x] && y <= top[x] && bottom[x] < top[x] && length <= radius) {
+        const exposed = y >= bottom[x] && y <= top[x] && bottom[x] < top[x];
+        let pixel = !exposed && length <= CENTER ? lidColor : 0;
+        if (exposed && length <= radius) {
           const scale = Math.asin(length / radius) / halfPi * MAP_RADIUS / length;
           const mx = Math.trunc(dx * scale + MAP_RADIUS) + offsetX + 0.5 - MAP_RADIUS;
           const my = Math.trunc(dy * scale + MAP_RADIUS) + 0.5 - MAP_RADIUS;

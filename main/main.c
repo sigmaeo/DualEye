@@ -35,11 +35,12 @@ void app_main(void)
     unsigned buffer = 0;
     unsigned frames = 0;
     int64_t report_start = 0;
+    m4_eyes_control_t control = {0};
     for (;;) {
         if (workshop == ESP_OK) {
-            workshop_ble_update();
+            workshop_ble_update(&control);
         }
-        if (m4_eyes_update(esp_timer_get_time())) {
+        if (m4_eyes_update(esp_timer_get_time(), &control)) {
             blink_audio_play();
         }
         for (int row = 0; row < LCD_SIZE; row += LCD_STRIPE_ROWS) {

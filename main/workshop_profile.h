@@ -23,6 +23,7 @@ typedef struct {
     int iris_radius;
     uint8_t pupil[2][3];
     uint8_t background[2][3];
+    uint8_t eyelid_color[3];
     workshop_file_t iris[2];
     workshop_file_t sclera[2];
     workshop_file_t upper;

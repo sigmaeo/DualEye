@@ -1,9 +1,11 @@
 import { WorkshopLink } from './ble.mjs';
 import {
-  ASSETS, MAX_PROFILE, assetReference, exportProject, importProject, makeTemplate, normalizeSound,
-  profilePacket, readBMP, readyProfile, resolveFile, setAsset, setSound, soundSettings,
+  ASSETS, MAX_PROFILE, SOUND_RATE, assetReference, backupName, exportProject, importProject, makeTemplate, normalizeSound,
+  patchPacket, profilePacket, readBMP, readyProfile, resolveFile, setAsset, setSound, soundSettings, wrapPCM,
 } from './profile.mjs';
+import { setupPalette, toHex } from './palette.mjs';
 import { renderEyes } from './preview.mjs';
+import { setupRemote } from './remote.mjs';
 import { strings } from './strings.mjs';
 
 const byId = id => document.getElementById(id);
@@ -29,10 +31,17 @@ let imageURLs = [];
 let audioURL;
 let database;
 const eyeSides = ['left', 'right'];
+const views = ['home', 'preview', 'look', 'tuning', 'sound', 'remote', 'backup', 'settings'];
+const workshopViews = ['preview', 'look', 'tuning'];
+let currentView = 'home';
+const player = byId('sound-player');
 const link = new WorkshopLink(() => {
+  remote.reset();
   updateConnection();
   if (!upload) show('disconnected');
 });
+const remote = setupRemote(link, t, showError);
+const openPalette = setupPalette(t);
 
 function show(key, error = false) {
   statusKey = key;
@@ -41,6 +50,13 @@ function show(key, error = false) {
   const text = key ? t(key) : '';
   if (message.textContent !== text) message.textContent = text;
   message.dataset.error = String(error);
+  drawFooter();
+}
+
+function drawFooter() {
+  const workshop = workshopViews.includes(currentView);
+  byId('footer').hidden = !workshop && !statusKey && !upload;
+  byId('jump-preview').hidden = !workshop;
 }
 
 function showError(error) {
@@ -108,7 +124,8 @@ function renderAssets() {
   imageURLs = [];
   byId('shared-assets').replaceChildren();
   byId('eye-assets').replaceChildren();
-  for (const asset of ASSETS) {
+  for (const part of [0, 1, 2, 3, 4, 6, 5, 7]) {
+    const asset = ASSETS[part];
     const card = document.createElement('article');
     card.className = 'asset-card';
     const file = project && resolveFile(project, assetReference(project, asset));
@@ -131,7 +148,7 @@ function renderAssets() {
         asset.eye && !project?.config[asset.eye]?.[colorKey] ? 'useShared' : 'solidColor');
     }
     const actions = document.createElement('div');
-    actions.className = 'file-actions';
+    actions.className = 'file-actions asset-actions';
     const replace = button('replace', () => {
       chosenAsset = asset;
       byId('bitmap-file').click();
@@ -142,15 +159,18 @@ function renderAssets() {
       if (bytes) download(new Blob([bytes], { type: 'image/bmp' }), asset.sample);
       else show('templateUnavailable', true);
     }, 'quiet'));
-    if (file) {
-      const remove = button('remove', () => {
-        setAsset(project, asset, null);
-        changed();
-      }, 'quiet');
-      remove.dataset.edit = '';
-      actions.append(remove);
-    }
-    card.append(title, details, actions);
+    const remove = button('remove', () => {
+      setAsset(project, asset, null);
+      changed();
+    }, 'quiet');
+    remove.dataset.edit = '';
+    remove.dataset.noFile = String(!file);
+    actions.append(remove);
+    const send = button('upload', () => uploadPart(part), 'secondary');
+    send.classList.add('asset-send');
+    send.dataset.partUpload = '';
+    send.setAttribute('aria-label', `${t('upload')} · ${t(asset.label)}`);
+    card.append(title, details, actions, send);
     byId(asset.eye ? 'eye-assets' : 'shared-assets').append(card);
   }
 }
@@ -160,40 +180,94 @@ function draw() {
 }
 
 function renderSound() {
-  const player = byId('sound-player');
-  if (audioURL) {
-    URL.revokeObjectURL(audioURL);
-    player.removeAttribute('src');
-    player.load();
-    audioURL = undefined;
-  }
+  stopPlayer();
   const settings = soundSettings(project.config);
   const file = resolveFile(project, settings.file);
   byId('sound-name').textContent = file ?
-    `${file.name.split('/').at(-1)} · ${new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(profile.pcm.length / 32000)} s` : t('deviceSound');
+    `${file.name.split('/').at(-1)} · ${new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(profile.duration)} s` : t('deviceSound');
   byId('sound-name').removeAttribute('data-text');
   byId('remove-sound').hidden = !file;
-  player.hidden = !file;
-  if (file) {
-    audioURL = URL.createObjectURL(new Blob([file.bytes], { type: 'audio/wav' }));
-    player.src = audioURL;
-    player.volume = settings.volume / 100;
-  }
+  byId('sound-crop').hidden = !file;
+  byId('crop-start').value = profile.start;
+  byId('crop-end').value = profile.end;
+  byId('crop-start').max = profile.duration;
+  byId('crop-end').max = profile.duration;
 }
 
-const toHex = rgb => '#' + rgb.map(value => value.toString(16).padStart(2, '0')).join('');
-const fromHex = hex => [1, 3, 5].map(offset => Number.parseInt(hex.slice(offset, offset + 2), 16));
+function playerLabel(playing) {
+  const button = byId('play-label');
+  button.dataset.text = playing ? 'stopSound' : 'play';
+  button.textContent = t(button.dataset.text);
+  byId('play-icon').textContent = playing ? '■' : '▶';
+}
+
+function stopPlayer() {
+  if (audioURL) {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    URL.revokeObjectURL(audioURL);
+    audioURL = undefined;
+  }
+  playerLabel(false);
+}
+
+const colors = [
+  ['pupil-color', 'pupil', 'pupilColor'],
+  ['back-color', 'background', 'backColor'],
+  ['lid-color', 'eyelidColor', 'eyelidColor'],
+  ...eyeSides.flatMap(side => [
+    [`${side}-pupil`, 'pupil', 'pupilColor', side],
+    [`${side}-background`, 'background', 'backColor', side],
+  ]),
+];
+for (const [id, label, key, side] of colors) {
+  const field = document.createElement('div');
+  field.className = 'color-field';
+  const title = document.createElement('span');
+  title.id = `label-${id}`;
+  title.dataset.text = label;
+  const choice = document.createElement('button');
+  choice.id = id;
+  choice.type = 'button';
+  choice.className = 'color-choice';
+  choice.dataset.color = '';
+  choice.setAttribute('aria-haspopup', 'dialog');
+  choice.setAttribute('aria-labelledby', `label-${id} value-${id}`);
+  const swatch = document.createElement('span');
+  swatch.setAttribute('aria-hidden', 'true');
+  swatch.className = 'color-chip';
+  const value = document.createElement('span');
+  value.id = `value-${id}`;
+  choice.append(swatch, value);
+  field.append(title, choice);
+  byId(side ? `${side}-colors` : 'eye-settings').append(field);
+  choice.addEventListener('click', () => {
+    openPalette(t(label), value.textContent, rgb => {
+      const target = side ? (project.config[side] ??= {}) : project.config;
+      target[key] = rgb;
+      changed({ assets: false, sound: false });
+    });
+  });
+}
+
+function setColorLabel(id, rgb) {
+  const hex = toHex(rgb);
+  byId(id).style.setProperty('--swatch', hex);
+  byId(`value-${id}`).textContent = hex;
+}
 
 function renderForm() {
   const config = project.config;
   byId('eye-radius').value = profile.radius;
   byId('iris-radius').value = profile.irisRadius;
   byId('iris-radius').max = profile.radius - 1;
-  byId('pupil-color').value = toHex(config.pupilColor ?? [0, 0, 0]);
-  byId('back-color').value = toHex(config.backColor ?? [140, 40, 20]);
+  setColorLabel('pupil-color', config.pupilColor ?? [0, 0, 0]);
+  setColorLabel('back-color', config.backColor ?? [140, 40, 20]);
+  setColorLabel('lid-color', profile.eyelidColor);
   eyeSides.forEach((side, index) => {
-    byId(`${side}-pupil`).value = toHex(profile.colors[index * 2]);
-    byId(`${side}-background`).value = toHex(profile.colors[index * 2 + 1]);
+    setColorLabel(`${side}-pupil`, profile.colors[index * 2]);
+    setColorLabel(`${side}-background`, profile.colors[index * 2 + 1]);
   });
   byId('sound-enabled').checked = profile.audio.enabled;
   byId('sound-volume').value = profile.audio.volume;
@@ -201,7 +275,7 @@ function renderForm() {
   byId('sound-pause').value = profile.audio.pause;
   const ignored = ['boopThreshold', 'eyelidIndex'];
   const supported = new Set([...ASSETS.map(asset => asset.key), 'eyeRadius', 'irisRadius', 'left', 'right',
-    'irisColor', 'scleraColor', 'pupilColor', 'backColor', 'workshopSound', ...ignored]);
+    'irisColor', 'scleraColor', 'pupilColor', 'backColor', 'eyelidColor', 'workshopSound', ...ignored]);
   const overrides = new Set(['irisTexture', 'scleraTexture', 'irisColor', 'scleraColor', 'pupilColor', 'backColor']);
   const notice = byId('config-notice');
   notice.hidden = !Object.keys(config).some(key => !supported.has(key)) &&
@@ -217,24 +291,29 @@ function updateConnection() {
   byId('disconnect').hidden = !link.connected;
   byId('choose-device').disabled = connecting;
   byId('disconnect').disabled = !!upload;
+  remote.draw(!!upload || connecting);
 }
 
 function updateControls() {
   const busy = fileBusy || !!upload;
-  byId('upload').disabled = !profile || busy || connecting;
+  document.querySelectorAll('[data-send], [data-part-upload]').forEach(control => {
+    control.disabled = !profile || busy || connecting;
+  });
   byId('save-zip').disabled = !profile || busy;
   byId('open-zip').disabled = busy;
-  for (const id of ['eye-radius', 'iris-radius', 'pupil-color', 'back-color',
-    'sound-enabled', 'sound-volume', 'sound-pause', 'select-sound', 'remove-sound']) {
+  byId('template-zip').disabled = !template || busy;
+  for (const id of ['eye-radius', 'iris-radius',
+    'sound-enabled', 'sound-volume', 'sound-pause', 'select-sound', 'remove-sound',
+    'crop-start', 'crop-end', 'crop-reset', 'play-sound']) {
     byId(id).disabled = !profile || busy;
   }
   for (const side of eyeSides) {
-    byId(`${side}-pupil`).disabled = !profile || busy;
-    byId(`${side}-background`).disabled = !profile || busy;
     const config = project?.config[side];
     byId(`${side}-reset`).disabled = busy || (config?.pupilColor == null && config?.backColor == null);
   }
-  document.querySelectorAll('[data-edit]').forEach(control => { control.disabled = !profile || busy; });
+  document.querySelectorAll('[data-edit], [data-color]').forEach(control => {
+    control.disabled = !profile || busy || control.dataset.noFile === 'true';
+  });
   updateConnection();
 }
 
@@ -244,6 +323,7 @@ function renderProject({
   if (project) {
     profile = readyProfile(project);
     byId('profile-name').textContent = project.name;
+    byId('last-zip').textContent = project.lastZip ?? '–';
     renderForm();
     if (sound) renderSound();
     if (preview) draw();
@@ -273,15 +353,39 @@ function setLanguage() {
 }
 
 function route() {
-  const name = ['preview', 'files', 'settings'].find(view => location.hash === `#${view}`) ?? 'preview';
-  for (const view of ['preview', 'files', 'settings']) {
-    byId(`panel-${view}`).hidden = name !== view;
+  const hash = location.hash.slice(1);
+  const name = hash === 'files' ? 'look' : views.includes(hash) ? hash : 'home';
+  if (currentView === 'remote' && name !== 'remote') stopRemote();
+  if (currentView === 'sound' && name !== 'sound') stopPlayer();
+  if (currentView !== name && !upload) show('');
+  currentView = name;
+  for (const view of views) byId(`panel-${view}`).hidden = name !== view;
+  for (const view of workshopViews) {
     if (view === name) byId(`tab-${view}`).setAttribute('aria-current', 'page');
     else byId(`tab-${view}`).removeAttribute('aria-current');
   }
+  byId('back-home').hidden = name === 'home';
+  byId('workshop-tabs').hidden = !workshopViews.includes(name);
+  drawFooter();
+  window.scrollTo(0, 0);
+}
+
+function stopRemote() {
+  return remote.stop().catch(() => {
+    link.close();
+    remote.reset();
+    updateConnection();
+  });
 }
 
 window.addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && currentView === 'remote') stopRemote();
+});
+byId('jump-preview').addEventListener('click', () => {
+  if (currentView === 'preview') window.scrollTo(0, 0);
+  else location.hash = 'preview';
+});
 document.querySelectorAll('[data-gaze]').forEach(control => {
   control.addEventListener('click', () => {
     gaze = Number(control.dataset.gaze);
@@ -315,18 +419,19 @@ byId('open-zip').addEventListener('click', () => byId('zip-file').click());
 byId('zip-file').addEventListener('change', event => readFile(event, async file => {
   if (file.size > 12 * 1024 * 1024) throw new Error('archiveTooLarge');
   project = await importProject(new Uint8Array(await file.arrayBuffer()), file.name);
-  location.hash = 'preview';
 }, 'imported'));
 byId('save-zip').addEventListener('click', () => {
   try {
-    download(exportProject(project), `${project.name.replace(/[^\p{L}\p{N}_. -]/gu, '_') || 'Creature Workshop'}.zip`);
+    download(exportProject(project), backupName());
   } catch (error) {
     showError(error);
   }
 });
 byId('template-zip').addEventListener('click', () => {
-  if (template) download(exportProject(template), 'Hazel.zip');
-  else show('templateUnavailable', true);
+  if (!template) return;
+  project = { ...structuredClone(template), lastZip: project?.lastZip };
+  changed();
+  show('templateOpened');
 });
 byId('bitmap-file').addEventListener('change', event => {
   const asset = chosenAsset;
@@ -365,19 +470,7 @@ byId('iris-radius').addEventListener('change', event => {
   project.config.irisRadius = control.valueAsNumber;
   changed({ assets: false, sound: false });
 });
-for (const [id, key] of [['pupil-color', 'pupilColor'], ['back-color', 'backColor']]) {
-  byId(id).addEventListener('change', event => {
-    project.config[key] = fromHex(event.target.value);
-    changed({ assets: false, sound: false });
-  });
-}
 for (const side of eyeSides) {
-  for (const [field, key] of [['pupil', 'pupilColor'], ['background', 'backColor']]) {
-    byId(`${side}-${field}`).addEventListener('change', event => {
-      (project.config[side] ??= {})[key] = fromHex(event.target.value);
-      changed({ assets: false, sound: false });
-    });
-  }
   byId(`${side}-reset`).addEventListener('click', () => {
     delete project.config[side].pupilColor;
     delete project.config[side].backColor;
@@ -402,6 +495,49 @@ byId('sound-pause').addEventListener('change', event => {
   }
   setSoundOption('pause', control.valueAsNumber);
 });
+
+function changeCrop() {
+  const start = byId('crop-start').valueAsNumber;
+  const end = byId('crop-end').valueAsNumber;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > profile.duration ||
+      Math.round(start * SOUND_RATE) >= Math.round(end * SOUND_RATE)) {
+    byId('crop-start').value = profile.start;
+    byId('crop-end').value = profile.end;
+    show('cropInvalid', true);
+    return;
+  }
+  project.config.workshopSound = { ...soundSettings(project.config), start, end };
+  changed({ assets: false, preview: false });
+  show('');
+}
+byId('crop-start').addEventListener('change', changeCrop);
+byId('crop-end').addEventListener('change', changeCrop);
+byId('crop-reset').addEventListener('click', () => {
+  byId('crop-start').value = 0;
+  byId('crop-end').value = profile.duration;
+  changeCrop();
+});
+byId('play-sound').addEventListener('click', async () => {
+  if (audioURL && !player.paused) {
+    stopPlayer();
+    return;
+  }
+  stopPlayer();
+  const url = URL.createObjectURL(new Blob([wrapPCM(profile.pcm)], { type: 'audio/wav' }));
+  audioURL = url;
+  player.src = url;
+  player.volume = profile.audio.volume / 100;
+  try {
+    await player.play();
+    if (audioURL === url) playerLabel(true);
+  } catch {
+    if (audioURL === url) {
+      stopPlayer();
+      show('soundInvalid', true);
+    }
+  }
+});
+player.addEventListener('ended', stopPlayer);
 
 byId('language').addEventListener('change', event => {
   language = event.target.value;
@@ -443,12 +579,13 @@ byId('choose-device').addEventListener('click', async () => {
 });
 byId('disconnect').addEventListener('click', () => {
   link.close();
+  remote.reset();
   dialog.close();
   updateControls();
   show('disconnected');
 });
 
-byId('upload').addEventListener('click', async () => {
+async function uploadPart(part) {
   if (!link.connected) {
     show('connectFirst');
     connectDialog();
@@ -457,13 +594,14 @@ byId('upload').addEventListener('click', async () => {
   const progress = byId('progress');
   const cancel = byId('cancel-upload');
   try {
-    const bytes = profilePacket(profile);
+    const bytes = part === 'full' ? profilePacket(profile) : patchPacket(profile, part);
     upload = new AbortController();
     updateControls();
     progress.hidden = false;
     progress.removeAttribute('value');
     cancel.hidden = false;
     show('preparing');
+    await stopRemote();
     await link.upload(bytes, upload.signal, value => {
       if (value === null) {
         progress.removeAttribute('value');
@@ -474,7 +612,7 @@ byId('upload').addEventListener('click', async () => {
         show('sending');
       }
     });
-    show('saved');
+    show(part === 'full' ? 'saved' : 'partSaved');
   } catch (error) {
     if (error.name === 'AbortError') show('cancelled');
     else showError(error);
@@ -484,7 +622,10 @@ byId('upload').addEventListener('click', async () => {
     cancel.hidden = true;
     updateControls();
   }
-});
+}
+for (const button of document.querySelectorAll('[data-send]')) {
+  button.addEventListener('click', () => uploadPart(button.dataset.send));
+}
 byId('cancel-upload').addEventListener('click', () => upload?.abort());
 
 route();
@@ -500,6 +641,7 @@ if (restored.status === 'fulfilled' && restored.value) {
   try {
     readyProfile(restored.value);
     project = restored.value;
+    if (!Object.hasOwn(project, 'lastZip') && project.name !== 'Hazel') project.lastZip = project.name;
   } catch { /* Fall back to the untouched Hazel starter for older browser data. */ }
 }
 if (!project && template) project = structuredClone(template);

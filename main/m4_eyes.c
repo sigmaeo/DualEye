@@ -10,7 +10,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "dualeye_lcd.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
@@ -72,12 +71,19 @@ typedef struct {
 typedef struct { float x, y; } point_t;
 
 typedef struct {
+    int64_t phase_start;
+    int close_time;
+    bool active;
+    bool opening;
+} blink_t;
+
+typedef struct {
     texture_t iris[LCD_COUNT], sclera[LCD_COUNT];
     uint8_t upper_open[LCD_SIZE], upper_closed[LCD_SIZE];
     uint8_t lower_open[LCD_SIZE], lower_closed[LCD_SIZE];
     bool has_upper, has_lower;
     int eye_radius, iris_radius;
-    uint16_t pupil[LCD_COUNT], background[LCD_COUNT];
+    uint16_t pupil[LCD_COUNT], background[LCD_COUNT], eyelid_color;
 } eye_design_t;
 
 static eye_design_t active, pending;
@@ -94,10 +100,8 @@ static struct {
     bool moving;
 } gaze;
 static int64_t next_blink;
-static int64_t blink_start;
-static int blink_close_time;
-static bool blink_opening;
-static bool blink_active;
+static blink_t auto_blink, live_blinks[LCD_COUNT];
+static m4_eyes_mode_t previous_mode;
 static float iris_prev[IRIS_LEVELS], iris_next[IRIS_LEVELS];
 static unsigned iris_frame;
 
@@ -259,6 +263,8 @@ esp_err_t m4_eyes_prepare(const workshop_profile_t *profile)
     esp_err_t err;
     pending.eye_radius = profile->eye_radius;
     pending.iris_radius = profile->iris_radius;
+    pending.eyelid_color = rgb565_wire(profile->eyelid_color[0], profile->eyelid_color[1],
+                                       profile->eyelid_color[2]);
     pending.has_upper = profile->upper.size != 0;
     pending.has_lower = profile->lower.size != 0;
     if ((pending.has_upper && !load_lid(profile->upper, pending.upper_closed,
@@ -306,17 +312,23 @@ void m4_eyes_apply(void)
     }
 }
 
-void m4_eyes_init(void)
+workshop_profile_t m4_eyes_builtin_profile(void)
 {
     workshop_file_t iris = {iris_bmp, (uintptr_t)iris_end - (uintptr_t)iris_bmp};
     workshop_file_t sclera = {sclera_bmp, (uintptr_t)sclera_end - (uintptr_t)sclera_bmp};
-    const workshop_profile_t hazel = {
+    return (workshop_profile_t){
         .eye_radius = EYE_RADIUS, .iris_radius = IRIS_RADIUS,
         .iris = {iris, iris}, .sclera = {sclera, sclera},
         .upper = {upper_bmp, (uintptr_t)upper_end - (uintptr_t)upper_bmp},
         .lower = {lower_bmp, (uintptr_t)lower_end - (uintptr_t)lower_bmp},
         .background = {{140, 40, 20}, {140, 40, 20}},
+        .sound_on = true, .volume = 60,
     };
+}
+
+void m4_eyes_init(void)
+{
+    const workshop_profile_t hazel = m4_eyes_builtin_profile();
     polar_map = alloc_psram(MAP_SIZE * sizeof(*polar_map));
     screen_warp = alloc_psram(LCD_SIZE * sizeof(*screen_warp));
     ESP_ERROR_CHECK(m4_eyes_prepare(&hazel));
@@ -371,32 +383,41 @@ static point_t update_gaze(int64_t now)
     return gaze.start;
 }
 
-static float update_blink(int64_t now)
+static void start_blink(blink_t *blink, int64_t now, int close_time)
 {
-    if (!blink_active && now >= next_blink) {
-        blink_active = true;
-        blink_opening = false;
-        blink_start = now;
-        blink_close_time = random_between(36000, 72000);
-        next_blink = now + blink_close_time * 3 + random_between(0, 4000000);
-    }
-    if (!blink_active) {
+    *blink = (blink_t){.phase_start = now, .close_time = close_time, .active = true};
+}
+
+static float blink_closure(blink_t *blink, int64_t now)
+{
+    if (!blink->active) {
         return 0;
     }
-    const int64_t elapsed = now - blink_start;
-    if (!blink_opening) {
-        if (elapsed < blink_close_time) {
-            return (float)elapsed / blink_close_time;
+    const int64_t elapsed = now - blink->phase_start;
+    if (!blink->opening) {
+        if (elapsed < blink->close_time) {
+            return (float)elapsed / blink->close_time;
         }
-        blink_opening = true;
-        blink_start = now;
+        blink->opening = true;
+        blink->phase_start = now;
         return 1;
     }
-    if (elapsed < blink_close_time * 2) {
-        return 1 - (float)elapsed / (blink_close_time * 2);
+    if (elapsed < blink->close_time * 2) {
+        return 1 - (float)elapsed / (blink->close_time * 2);
     }
-    blink_active = false;
+    blink->active = false;
     return 0;
+}
+
+static point_t live_gaze(m4_eyes_position_t position)
+{
+    // Map the touch axes to a straight-line displacement in the displayed image.
+    // The texture sampler moves in the opposite direction to the visible iris.
+    const float x = -(float)position.x / M4_EYES_GAZE_LIMIT * 0.42f;
+    const float y = (float)position.y / M4_EYES_GAZE_LIMIT * 0.42f;
+    const float distance = hypotf(x, y);
+    const float scale = distance > 0 ? asinf(distance) / HALF_PI * MAP_RADIUS / distance : 0;
+    return (point_t){x * scale, y * scale};
 }
 
 static float update_pupil(void)
@@ -424,17 +445,59 @@ static int clip_screen(int value)
     return value < 0 ? 0 : (value >= LCD_SIZE ? LCD_SIZE - 1 : value);
 }
 
-bool m4_eyes_update(int64_t now)
+bool m4_eyes_update(int64_t now, const m4_eyes_control_t *control)
 {
-    const point_t target = update_gaze(now);
-    const bool was_blinking = blink_active;
-    const float openness = 1 - update_blink(now);
+    const bool automatic = control->mode == M4_EYES_AUTO;
+    if (automatic && previous_mode != M4_EYES_AUTO) {
+        gaze.start = (point_t){
+            (eyes[0].x + eyes[1].x) * 0.5f,
+            (eyes[0].y + eyes[1].y) * 0.5f,
+        };
+        gaze.moving = false;
+        gaze.since = now;
+        gaze.duration = 0;
+        gaze.next_saccade = 0;
+        auto_blink = (blink_t){0};
+        next_blink = now + random_between(500000, 2000000);
+    }
+    if (control->mode_changed || previous_mode != control->mode) {
+        for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
+            live_blinks[eye] = (blink_t){0};
+        }
+    }
+    previous_mode = control->mode;
+
+    point_t target = {0};
+    float auto_closure = 0;
+    bool blink_started = false;
+    if (automatic) {
+        target = update_gaze(now);
+        if (!auto_blink.active && now >= next_blink) {
+            start_blink(&auto_blink, now, random_between(36000, 72000));
+            next_blink = now + auto_blink.close_time * 3 + random_between(0, 4000000);
+            blink_started = true;
+        }
+        auto_closure = blink_closure(&auto_blink, now);
+    }
     const float pupil = update_pupil();
 
     for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
         eye_frame_t *frame = &eyes[eye];
-        frame->x = (int)(target.x + (eye == 0 ? -7 : 7));
-        frame->y = (int)target.y;
+        float openness = 1 - auto_closure;
+        if (automatic) {
+            frame->x = (int)(target.x + (eye == 0 ? -7 : 7));
+            frame->y = (int)target.y;
+        } else {
+            const point_t position = live_gaze(control->position[eye]);
+            frame->x = lroundf(position.x);
+            frame->y = lroundf(position.y);
+            blink_t *blink = &live_blinks[eye];
+            openness = 1 - blink_closure(blink, now);
+            if (!blink->active && control->blink_close_ms[eye]) {
+                start_blink(blink, now, control->blink_close_ms[eye] * 1000);
+                blink_started = true;
+            }
+        }
         frame->pupil_scale = (int)(active.iris[eye].height * 256 / pupil);
 
         // Eyelids follow the pupil. The second eye uses the mirrored masks.
@@ -460,7 +523,7 @@ bool m4_eyes_update(int64_t now)
                 openness * frame->upper_factor * (active.upper_open[lid] - active.upper_closed[lid]))) : LCD_SIZE - 1;
         }
     }
-    return (active.has_upper || active.has_lower) && blink_active && !was_blinking;
+    return (active.has_upper || active.has_lower) && blink_started;
 }
 
 void m4_eyes_render(unsigned eye, int first_row, uint16_t *pixels)
@@ -473,8 +536,9 @@ void m4_eyes_render(unsigned eye, int first_row, uint16_t *pixels)
         for (int x = 0; x < LCD_SIZE; ++x) {
             const warp_t point = screen_warp[row][x];
             uint16_t color = 0;
-            if (y >= frame->min_y[x] && y <= frame->max_y[x] &&
-                frame->min_y[x] < frame->max_y[x] && point.x != INT16_MIN) {
+            const bool exposed = y >= frame->min_y[x] && y <= frame->max_y[x] &&
+                                 frame->min_y[x] < frame->max_y[x];
+            if (exposed && point.x != INT16_MIN) {
                 const int mx = point.x + frame->x;
                 const int my = point.y + frame->y;
                 color = active.background[eye];
@@ -489,6 +553,12 @@ void m4_eyes_render(unsigned eye, int first_row, uint16_t *pixels)
                         const int ty = -polar.distance * frame->pupil_scale / 32768;
                         color = ty < iris.height ? iris.pixels[ty * iris.width + tx] : active.pupil[eye];
                     }
+                }
+            } else if (!exposed && active.eyelid_color) {
+                const int dx = 2 * x + 1 - LCD_SIZE;
+                const int dy = 2 * y + 1 - LCD_SIZE;
+                if (dx * dx + dy * dy <= LCD_SIZE * LCD_SIZE) {
+                    color = active.eyelid_color;
                 }
             }
             *pixels++ = color;
