@@ -416,7 +416,7 @@ static float update_pupil(void)
     }
     iris_frame = (iris_frame + 1) % (1u << IRIS_LEVELS);
     const float factor = 0.45f + sum * 0.35f;
-    return 256 / factor;
+    return factor;
 }
 
 static int clip_screen(int value)
@@ -435,7 +435,7 @@ bool m4_eyes_update(int64_t now)
         eye_frame_t *frame = &eyes[eye];
         frame->x = (int)(target.x + (eye == 0 ? -7 : 7));
         frame->y = (int)target.y;
-        frame->pupil_scale = (int)(active.iris[eye].height * pupil);
+        frame->pupil_scale = (int)(active.iris[eye].height * 256 / pupil);
 
         // Eyelids follow the pupil. The second eye uses the mirrored masks.
         int x = clip_screen(CENTER + (int)(-sinf((float)frame->x / MAP_RADIUS)

@@ -1,6 +1,8 @@
 #include "blink_audio.h"
 #include "dualeye_lcd.h"
 #include "m4_eyes.h"
+#include "workshop_ble.h"
+#include "workshop_profile.h"
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -22,11 +24,21 @@ void app_main(void)
     dualeye_lcd_init();
     m4_eyes_init();
     blink_audio_init();
+    esp_err_t workshop = workshop_store_init();
+    if (workshop == ESP_OK) {
+        workshop = workshop_ble_init();
+    }
+    if (workshop != ESP_OK) {
+        ESP_LOGW(TAG, "Bluetooth workshop unavailable: %s", esp_err_to_name(workshop));
+    }
 
     unsigned buffer = 0;
     unsigned frames = 0;
     int64_t report_start = 0;
     for (;;) {
+        if (workshop == ESP_OK) {
+            workshop_ble_update();
+        }
         if (m4_eyes_update(esp_timer_get_time())) {
             blink_audio_play();
         }
@@ -42,7 +54,7 @@ void app_main(void)
         const int64_t now = esp_timer_get_time();
         if (report_start == 0) {
             dualeye_lcd_enable_backlights();
-            ESP_LOGI(TAG, "M4_Eyes Hazel rendering on both displays");
+            ESP_LOGI(TAG, "M4_Eyes rendering on both displays");
             report_start = now;
         }
         ++frames;

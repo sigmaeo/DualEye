@@ -1,0 +1,33 @@
+name: Publish Creature Workshop
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: creature-workshop-pages
+  cancel-in-progress: false
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/configure-pages@v5
+      - name: Stage the web app and Hazel template
+        run: |
+          mkdir -p _site/assets/hazel _site/licenses
+          cp -R docs/. _site/
+          cp main/assets/hazel/* _site/assets/hazel/
+          cp licenses/Adafruit-MIT.txt licenses/Adafruit-M4-Eyes.md _site/licenses/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v4
+        id: deployment

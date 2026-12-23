@@ -2,17 +2,20 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
 #include "esp_check.h"
 #include "esp_codec_dev.h"
 #include "esp_codec_dev_defaults.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 enum {
-    SAMPLE_RATE = 16000,
+    SAMPLE_RATE = WORKSHOP_AUDIO_RATE,
     FRAMES_PER_BLOCK = 128,
     SPEAKER_VOLUME = 60,
 };
@@ -20,8 +23,18 @@ enum {
 static const char *TAG = "blink_audio";
 static i2s_chan_handle_t tx_channel;
 static TaskHandle_t audio_task;
-static const int16_t *samples;
+static SemaphoreHandle_t sound_lock;
+static esp_codec_dev_handle_t output;
+static const int16_t *default_samples;
+static size_t default_count;
+static const uint8_t *samples;
 static size_t sample_count;
+static bool enabled = true;
+static bool playing;
+static unsigned volume = SPEAKER_VOLUME;
+static unsigned pause_ms;
+static unsigned revision;
+static int64_t blocked_until;
 
 #ifdef DUALEYE_LOCAL_BLINK_PCM
 extern const int16_t local_pcm[] asm("_binary_blink_pcm_start");
@@ -37,21 +50,23 @@ static esp_err_t prepare_sound(void)
     if (bytes == 0 || bytes % sizeof(int16_t) != 0) {
         return ESP_ERR_INVALID_SIZE;
     }
-    samples = local_pcm;
-    sample_count = bytes / sizeof(int16_t);
-    ESP_LOGI(TAG, "Local blink sound loaded (%u samples)", (unsigned)sample_count);
+    default_samples = local_pcm;
+    default_count = bytes / sizeof(int16_t);
+    ESP_LOGI(TAG, "Local blink sound loaded (%u samples)", (unsigned)default_count);
 #else
     // A short, original descending chirp with a soft attack and decay.
-    sample_count = sizeof(builtin_pcm) / sizeof(*builtin_pcm);
-    for (size_t i = 0; i < sample_count; ++i) {
+    default_count = sizeof(builtin_pcm) / sizeof(*builtin_pcm);
+    for (size_t i = 0; i < default_count; ++i) {
         const float t = (float)i / SAMPLE_RATE;
-        const float envelope = fminf(1, t / 0.006f) * (1 - (float)i / sample_count);
+        const float envelope = fminf(1, t / 0.006f) * (1 - (float)i / default_count);
         const float phase = 6.2831853f * t * (1800 - 7200 * t);
         builtin_pcm[i] = (int16_t)(16000 * envelope * envelope * sinf(phase));
     }
-    samples = builtin_pcm;
+    default_samples = builtin_pcm;
     ESP_LOGI(TAG, "Built-in blink sound loaded");
 #endif
+    samples = (const uint8_t *)default_samples;
+    sample_count = default_count;
     return ESP_OK;
 }
 
@@ -59,18 +74,42 @@ static void play_blinks(void *context)
 {
     int16_t stereo[FRAMES_PER_BLOCK * 2];
     bool reported = false;
+    unsigned speaker_volume = SPEAKER_VOLUME;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        ESP_LOGD(TAG, "Blink playback started");
-        for (size_t offset = 0; offset < sample_count;) {
-            if (ulTaskNotifyTake(pdTRUE, 0) != 0) {
+        xSemaphoreTake(sound_lock, portMAX_DELAY);
+        if (!enabled || !volume) {
+            xSemaphoreGive(sound_lock);
+            continue;
+        }
+        const unsigned version = revision;
+        const unsigned requested_volume = volume;
+        playing = true;
+        xSemaphoreGive(sound_lock);
+        if (speaker_volume != requested_volume &&
+            esp_codec_dev_set_out_vol(output, requested_volume) == ESP_CODEC_DEV_OK) {
+            speaker_volume = requested_volume;
+        }
+        for (size_t offset = 0;;) {
+            xSemaphoreTake(sound_lock, portMAX_DELAY);
+            if (version != revision || offset >= sample_count) {
+                xSemaphoreGive(sound_lock);
+                break;
+            }
+            if (!pause_ms && ulTaskNotifyTake(pdTRUE, 0) != 0) {
                 offset = 0; // A new blink replaces the previous sound.
             }
             for (size_t i = 0; i < FRAMES_PER_BLOCK; ++i) {
-                const int16_t mono = offset < sample_count ? samples[offset++] : 0;
+                int16_t mono = 0;
+                if (offset < sample_count) {
+                    memcpy(&mono, samples + offset * sizeof(mono), sizeof(mono));
+                    ++offset;
+                }
                 stereo[2 * i] = mono;
                 stereo[2 * i + 1] = mono;
             }
+            const bool last_block = offset == sample_count;
+            xSemaphoreGive(sound_lock);
             size_t bytes_written = 0;
             const esp_err_t err = i2s_channel_write(tx_channel, stereo, sizeof(stereo),
                                                      &bytes_written, 100);
@@ -79,12 +118,17 @@ static void play_blinks(void *context)
                          esp_err_to_name(err), (unsigned)bytes_written);
                 break;
             }
-            if (!reported && offset == sample_count) {
+            if (!reported && last_block) {
                 ESP_LOGI(TAG, "First blink sound sent to I2S");
                 reported = true;
             }
         }
-        ESP_LOGD(TAG, "Blink playback finished");
+        xSemaphoreTake(sound_lock, portMAX_DELAY);
+        playing = false;
+        if (version == revision) {
+            blocked_until = esp_timer_get_time() + (int64_t)pause_ms * 1000;
+        }
+        xSemaphoreGive(sound_lock);
     }
 }
 
@@ -177,6 +221,9 @@ static esp_err_t start_audio(void)
                       ESP_FAIL, fail, TAG, "Could not open ES8311 output");
     ESP_GOTO_ON_FALSE(esp_codec_dev_set_out_vol(speaker, SPEAKER_VOLUME) == ESP_CODEC_DEV_OK,
                       ESP_FAIL, fail, TAG, "Could not set speaker volume");
+    sound_lock = xSemaphoreCreateMutex();
+    ESP_GOTO_ON_FALSE(sound_lock, ESP_ERR_NO_MEM, fail, TAG, "Could not allocate sound lock");
+    output = speaker;
     ESP_GOTO_ON_FALSE(xTaskCreatePinnedToCore(play_blinks, "blink_audio", 3072, NULL,
                                              5, &audio_task, 1) == pdPASS,
                       ESP_ERR_NO_MEM, fail, TAG, "Could not start blink audio task");
@@ -184,6 +231,10 @@ static esp_err_t start_audio(void)
     return ESP_OK;
 
 fail:
+    if (sound_lock) {
+        vSemaphoreDelete(sound_lock);
+        sound_lock = NULL;
+    }
     if (speaker) {
         esp_codec_dev_delete(speaker);
     }
@@ -221,7 +272,30 @@ void blink_audio_init(void)
 
 void blink_audio_play(void)
 {
-    if (audio_task) {
+    if (!audio_task) {
+        return;
+    }
+    xSemaphoreTake(sound_lock, portMAX_DELAY);
+    if (enabled && volume && (!pause_ms || (!playing && esp_timer_get_time() >= blocked_until))) {
         xTaskNotifyGive(audio_task);
     }
+    xSemaphoreGive(sound_lock);
+}
+
+void blink_audio_configure(const workshop_profile_t *profile)
+{
+    if (!audio_task) {
+        return;
+    }
+    xSemaphoreTake(sound_lock, portMAX_DELAY);
+    samples = profile->audio.size ? profile->audio.data : (const uint8_t *)default_samples;
+    sample_count = profile->audio.size ? profile->audio.size / sizeof(int16_t) : default_count;
+    enabled = profile->sound_on;
+    volume = profile->volume;
+    pause_ms = profile->pause_ms;
+    blocked_until = 0;
+    ++revision;
+    xTaskNotifyStateClear(audio_task);
+    ulTaskNotifyValueClear(audio_task, UINT32_MAX);
+    xSemaphoreGive(sound_lock);
 }

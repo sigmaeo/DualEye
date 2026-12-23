@@ -2,7 +2,17 @@
 
 [Deutsche Version](README.de.md)
 
-An ESP-IDF port of the Adafruit demo for the **Waveshare ESP32-S3-DualEye-LCD-1.28**, SKU **32267**. The two round 240 × 240 LCDs show the original **Hazel** design. The eyes move together, blink, and change pupil size. The graphics are embedded in the firmware. [Adafruit M4_Eyes](https://github.com/adafruit/Adafruit_Learning_System_Guides/tree/main/M4_Eyes)
+An ESP-IDF port of the Adafruit demo for the **Waveshare ESP32-S3-DualEye-LCD-1.28**, SKU **32267**. The two round 240 × 240 LCDs show synchronized, blinking eyes. The firmware includes the original **Hazel** design. **Creature Workshop** loads custom profiles over Bluetooth. [Adafruit M4_Eyes](https://github.com/adafruit/Adafruit_Learning_System_Guides/tree/main/M4_Eyes)
+
+## Creature Workshop
+
+1. In the repository, select **GitHub Actions** under **Settings → Pages → Source**. Run **Publish Creature Workshop** from the **Actions** tab to publish the app and Hazel template over HTTPS.
+2. Open the Pages URL in **Chrome on Android**. Hold **BOOT** on the running DualEye for about **1.5 seconds** to make it discoverable for up to **two minutes**. Tap **Connect → Choose device**, select **DualEye**, and confirm Android pairing if prompted.
+3. Open a ZIP with one `config.eye` or start with Hazel. Under **Files**, download templates and replace BMPs. **Preview** shows the projected textures on both eyes in three gaze directions.
+4. Under **Settings**, choose a WAV, MP3, Ogg, or compatible PCM sound up to **10 seconds** long. Set whether blinks play the sound and adjust the volume. A positive pause suppresses further triggers during playback and for the selected time after it ends. At **0 s**, a blink can restart the sound immediately.
+5. **Load onto DualEye** saves and activates the profile. **Save ZIP** backs up the current app profile and sound to your phone. The browser also saves the current project locally. Under **Settings → Browser**, you can request persistent storage and switch between English and German.
+
+For a local test, run `python -m http.server 8000 --bind 127.0.0.1` in the project directory and [open the app on localhost](http://localhost:8000/docs/).
 
 ## Build and flash
 
@@ -16,7 +26,7 @@ idf.py build
 idf.py -p COM15 flash monitor
 ```
 
-The monitor reports initialization of both LCDs and logs the frame rate per display every five seconds. Press `Ctrl+]` to exit.
+When upgrading an existing local `sdkconfig` to the Workshop partition layout and NimBLE, rename the old file and reconfigure the build. Use `flash` on the first Workshop installation to write the partition table as well as the app. The monitor reports initialization of both LCDs and logs the frame rate per display every five seconds. Press `Ctrl+]` to exit.
 
 The test on COM15 with ESP-IDF 6.1.1 confirmed initialization of both LCDs and measured about 25 frames per second per display. Check colors and orientation on the board itself.
 
@@ -39,7 +49,7 @@ The two GC9A01A controllers share the 80 MHz SPI2 bus. The firmware renders the 
 | Reset | | GPIO48 | GPIO8 |
 | Backlight | | GPIO46 | GPIO39 |
 
-The port runs the autonomous animation with the embedded Hazel profile. The original project documents USB file access, additional Adafruit profiles, and M4SK-specific sensor and audio features. [Adafruit MONSTER M4SK](https://learn.adafruit.com/adafruit-monster-m4sk-eyes)
+DualEye alternates between two flash partitions for incoming profiles and activates a profile after validation. The autonomous animation starts with the embedded Hazel design when there is no active profile. [Adafruit MONSTER M4SK](https://learn.adafruit.com/adafruit-monster-m4sk-eyes)
 
 ## Blink sound
 

@@ -1,6 +1,16 @@
 # Adafruit M4_Eyes auf Waveshare DualEye
 
-ESP-IDF-Port der Adafruit-Demo für das **Waveshare ESP32-S3-DualEye-LCD-1.28**, SKU **32267**. Auf den beiden runden 240 × 240-LCDs läuft das originale **Hazel**-Design. Beide Augen bewegen den Blick gemeinsam, blinzeln und verändern die Pupillengröße. Die Grafiken stecken direkt in der Firmware. [Adafruit M4_Eyes](https://github.com/adafruit/Adafruit_Learning_System_Guides/tree/main/M4_Eyes)
+ESP-IDF-Port der Adafruit-Demo für das **Waveshare ESP32-S3-DualEye-LCD-1.28**, SKU **32267**. Beide runden 240 × 240-LCDs zeigen gemeinsam blickende und blinzelnde Augen. Die Firmware enthält das originale **Hazel**-Design. Mit **Creature Workshop** lassen sich eigene Profile per Bluetooth laden. [Adafruit M4_Eyes](https://github.com/adafruit/Adafruit_Learning_System_Guides/tree/main/M4_Eyes)
+
+## Creature Workshop
+
+1. Wähle im Repository unter **Settings → Pages → Source** den Eintrag **GitHub Actions**. Starte unter **Actions** den Workflow **Publish Creature Workshop**. Er veröffentlicht die statische App mit der Hazel-Vorlage über HTTPS.
+2. Öffne die Pages-Adresse in **Chrome auf Android**. Halte die **BOOT-Taste** am laufenden DualEye etwa **1,5 Sekunden** gedrückt. Das Suchfenster ist bis zu **zwei Minuten** offen. Tippe auf **Verbinden → Gerät auswählen**, wähle **DualEye** und bestätige bei Bedarf die Android-Kopplung.
+3. Öffne ein Profil-ZIP mit einer `config.eye` oder starte mit Hazel. Unter **Dateien** kannst du Vorlagen herunterladen und BMPs ersetzen. **Vorschau** zeigt die Texturprojektion beider Augen bei drei Blickrichtungen.
+4. Unter **Einstellungen** kannst du einen WAV-, MP3-, Ogg- oder passenden PCM-Ton von bis zu **10 Sekunden** laden. Schalte den Ton pro Blinzeln ein oder aus und wähle die Lautstärke. Bei einer positiven Pause unterdrückt die Firmware weitere Töne während der Wiedergabe und für die gewählte Zeit danach. Bei **0 s** kann ein Blinzeln die Wiedergabe sofort neu starten.
+5. **Auf DualEye laden** speichert und aktiviert das Profil auf dem Board. **ZIP speichern** sichert den aktuellen App-Stand einschließlich Ton als Datei auf dem Handy. Der Browser speichert den letzten Arbeitsstand lokal. Unter **Einstellungen → Browser** kannst du Dauerspeicher beantragen und zwischen Deutsch und Englisch wechseln.
+
+Für einen lokalen Test vom Projektordner aus `python -m http.server 8000 --bind 127.0.0.1` starten und [die App auf localhost öffnen](http://localhost:8000/docs/).
 
 ## Bauen und flashen
 
@@ -14,7 +24,7 @@ idf.py build
 idf.py -p COM15 flash monitor
 ```
 
-Der Monitor meldet beide LCD-Initialisierungen und alle fünf Sekunden die Bildrate pro Display. `Strg+]` beendet den Monitor.
+Für die Umstellung einer vorhandenen lokalen `sdkconfig` auf die neue Partitionstabelle und NimBLE die alte Datei umbenennen und den Build neu konfigurieren. Beim ersten Flashen der Workshop-Firmware wird mit `flash` auch die neue Partitionstabelle geschrieben. Der Monitor meldet beide LCD-Initialisierungen und alle fünf Sekunden die Bildrate pro Display. `Strg+]` beendet den Monitor.
 
 Der Test auf COM15 mit ESP-IDF 6.1.1 meldete beide LCD-Initialisierungen und rund 25 Bilder pro Sekunde je Display. Farben und Ausrichtung lassen sich direkt am Board prüfen.
 
@@ -37,7 +47,7 @@ Die beiden GC9A01A-Controller teilen sich SPI2 mit 80 MHz. Die Firmware rendert 
 | Reset | | GPIO48 | GPIO8 |
 | Backlight | | GPIO46 | GPIO39 |
 
-Der Port umfasst die autonome Animation mit dem eingebetteten Hazel-Profil. Der USB-Dateimodus, weitere Adafruit-Profile und die M4SK-spezifischen Sensor- und Audiofunktionen sind im Funktionsumfang des Originalprojekts beschrieben. [Adafruit MONSTER M4SK](https://learn.adafruit.com/adafruit-monster-m4sk-eyes)
+DualEye speichert die übertragenen Profile abwechselnd in zwei Flash-Partitionen und aktiviert ein Profil erst nach erfolgreicher Prüfung. Ohne aktives Profil startet die autonome Animation mit dem eingebetteten Hazel-Design. [Adafruit MONSTER M4SK](https://learn.adafruit.com/adafruit-monster-m4sk-eyes)
 
 ## Blinzelton
 

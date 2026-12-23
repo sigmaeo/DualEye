@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#244a38">
+  <title>Creature Workshop</title>
+  <link rel="icon" type="image/svg+xml" href="./workshop.svg">
+  <link rel="stylesheet" href="./workshop.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-layout">
+      <a class="brand" href="#preview" aria-label="Creature Workshop">
+        <img src="./workshop.svg" width="39" height="39" alt="">
+        <span>Creature <strong>Workshop</strong></span>
+      </a>
+      <button id="connection" class="connection" type="button" aria-haspopup="dialog">
+        <span class="connection-dot" aria-hidden="true"></span>
+        <span id="connection-label" data-text="connect">Verbinden</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <nav class="tabs" aria-label="Workshop" data-label="navigation">
+      <a href="#preview" id="tab-preview" data-text="preview" aria-current="page">Vorschau</a>
+      <a href="#files" id="tab-files" data-text="files">Dateien</a>
+      <a href="#settings" id="tab-settings" data-text="settings">Einstellungen</a>
+    </nav>
+
+    <section id="panel-preview" aria-labelledby="preview-title">
+      <div class="heading">
+        <h1 id="preview-title" data-text="previewTitle">Augenvorschau</h1>
+        <span class="profile-name" id="profile-name">Hazel</span>
+      </div>
+      <div class="preview-card">
+        <div class="displays">
+          <figure>
+            <canvas width="240" height="240" id="eye-left" data-label="eyeLeft" aria-label="Linkes Auge"></canvas>
+            <figcaption data-text="left">Links</figcaption>
+          </figure>
+          <figure>
+            <canvas width="240" height="240" id="eye-right" data-label="eyeRight" aria-label="Rechtes Auge"></canvas>
+            <figcaption data-text="right">Rechts</figcaption>
+          </figure>
+        </div>
+        <div class="gaze" role="group" aria-label="Blickrichtung" data-label="gaze">
+          <button type="button" data-gaze="-31" aria-pressed="false" aria-label="Nach links schauen" data-label="lookLeft">←</button>
+          <button type="button" data-gaze="0" aria-pressed="true" data-text="straight">Geradeaus</button>
+          <button type="button" data-gaze="31" aria-pressed="false" aria-label="Nach rechts schauen" data-label="lookRight">→</button>
+        </div>
+      </div>
+      <div class="project-actions">
+        <button type="button" id="open-zip" class="button secondary" data-text="openZip">ZIP öffnen</button>
+        <button type="button" id="save-zip" class="button secondary" data-text="saveZip" disabled>ZIP speichern</button>
+      </div>
+    </section>
+
+    <section id="panel-files" aria-labelledby="files-title" hidden>
+      <div class="heading">
+        <h1 id="files-title" data-text="filesTitle">Augendateien</h1>
+        <button type="button" id="template-zip" class="button secondary small" data-text="templateZip">Hazel-Vorlage als ZIP</button>
+      </div>
+      <p class="description" data-text="filesHint">Lade die BMP-Vorlagen in dein Zeichenprogramm und ersetze hier die gewünschten Augenteile.</p>
+      <div id="shared-assets" class="asset-grid"></div>
+      <details class="section-card">
+        <summary data-text="perEye">Eigene Texturen pro Auge</summary>
+        <div id="eye-assets" class="asset-grid"></div>
+      </details>
+    </section>
+
+    <section id="panel-settings" aria-labelledby="settings-title" hidden>
+      <div class="heading"><h1 id="settings-title" data-text="settings">Einstellungen</h1></div>
+      <div class="settings-grid">
+        <section class="section-card" aria-labelledby="shape-title">
+          <h2 id="shape-title" data-text="shape">Augenform und Farben</h2>
+          <div class="field-grid" id="eye-settings">
+            <label><span data-text="eyeRadius">Augenradius</span><input type="number" id="eye-radius" min="100" max="150" step="1" inputmode="numeric"></label>
+            <label><span data-text="irisRadius">Irisradius</span><input type="number" id="iris-radius" min="1" max="124" step="1" inputmode="numeric"></label>
+            <label><span data-text="pupil">Pupillenfarbe</span><input type="color" id="pupil-color"></label>
+            <label><span data-text="background">Hintergrundfarbe</span><input type="color" id="back-color"></label>
+          </div>
+          <details class="eye-colors">
+            <summary data-text="perEyeColors">Eigene Farben pro Auge</summary>
+            <fieldset>
+              <legend data-text="eyeLeft">Linkes Auge</legend>
+              <div class="field-grid">
+                <label><span data-text="pupil">Pupillenfarbe</span><input type="color" id="left-pupil"></label>
+                <label><span data-text="background">Hintergrundfarbe</span><input type="color" id="left-background"></label>
+              </div>
+              <button type="button" class="button quiet small" id="left-reset" data-text="useSharedColors">Gemeinsame Farben übernehmen</button>
+            </fieldset>
+            <fieldset>
+              <legend data-text="eyeRight">Rechtes Auge</legend>
+              <div class="field-grid">
+                <label><span data-text="pupil">Pupillenfarbe</span><input type="color" id="right-pupil"></label>
+                <label><span data-text="background">Hintergrundfarbe</span><input type="color" id="right-background"></label>
+              </div>
+              <button type="button" class="button quiet small" id="right-reset" data-text="useSharedColors">Gemeinsame Farben übernehmen</button>
+            </fieldset>
+          </details>
+          <p id="config-notice" class="description" hidden></p>
+        </section>
+        <section class="section-card" aria-labelledby="sound-title">
+          <h2 id="sound-title" data-text="sound">Blinzelton</h2>
+          <label class="switch-row">
+            <span data-text="soundEnabled">Beim Blinzeln abspielen</span>
+            <input id="sound-enabled" type="checkbox" role="switch" checked>
+          </label>
+          <div class="range-field">
+            <label for="sound-volume" data-text="volume">Lautstärke</label>
+            <output id="sound-volume-value" for="sound-volume">60 %</output>
+            <input id="sound-volume" type="range" min="0" max="100" value="60">
+          </div>
+          <label class="pause-field">
+            <span data-text="pause">Pause nach dem Abspielen (s)</span>
+            <input type="number" id="sound-pause" min="0" max="600" step="0.1" value="0" inputmode="decimal">
+          </label>
+          <p class="description" data-text="pauseHint">Bei 0 s kann jedes Blinzeln den Ton auslösen.</p>
+          <div class="sound-file">
+            <span id="sound-name" data-text="deviceSound">Standardton der Firmware</span>
+            <audio id="sound-player" controls preload="metadata" hidden></audio>
+            <div class="file-actions">
+              <button type="button" class="button secondary small" id="select-sound" data-text="selectSound">Ton wählen</button>
+              <button type="button" class="button quiet small" id="remove-sound" data-text="remove" hidden>Entfernen</button>
+            </div>
+            <p class="description" data-text="soundHint">Bis 10 Sekunden. WAV, MP3, Ogg oder 16-kHz-Mono-PCM.</p>
+          </div>
+        </section>
+        <section class="section-card" aria-labelledby="browser-title">
+          <h2 id="browser-title" data-text="browser">Browser</h2>
+          <label class="language">
+            <span data-text="language">Sprache</span>
+            <select id="language"><option value="de">Deutsch</option><option value="en">English</option></select>
+          </label>
+          <div class="storage">
+            <button type="button" id="persist" class="button secondary small" data-text="persist">Dauerspeicher beantragen</button>
+            <p id="storage-status" class="description" role="status" data-text="storageHint">Das aktuelle Profil wird auf diesem Gerät im Browser gespeichert.</p>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="upload-bar">
+    <div class="shell upload-content">
+      <div class="upload-status">
+        <p id="message" role="status" aria-live="polite"></p>
+        <progress id="progress" max="1" aria-label="Übertragungsfortschritt" data-label="progress" hidden></progress>
+      </div>
+      <div class="upload-actions">
+        <button type="button" class="button quiet" id="cancel-upload" data-text="cancel" hidden>Abbrechen</button>
+        <button type="button" class="button primary" id="upload" data-text="upload" disabled>Auf DualEye laden</button>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="device-dialog" aria-labelledby="device-title">
+    <form method="dialog" class="dialog-heading">
+      <h2 id="device-title" data-text="deviceTitle">DualEye verbinden</h2>
+      <button class="dismiss" type="submit" data-label="close" aria-label="Schließen">×</button>
+    </form>
+    <p class="description" data-text="connectHint">Halte bei laufender Firmware die BOOT-Taste am DualEye etwa 1,5 Sekunden gedrückt. Tippe danach auf „Gerät auswählen“ und wähle DualEye in Chrome.</p>
+    <p class="description" id="device-message" role="status"></p>
+    <button type="button" class="button primary" id="choose-device" data-text="chooseDevice">Gerät auswählen</button>
+    <button type="button" class="button secondary" id="disconnect" data-text="disconnect" hidden>Verbindung trennen</button>
+  </dialog>
+
+  <input type="file" id="zip-file" accept=".zip,application/zip" hidden>
+  <input type="file" id="bitmap-file" accept=".bmp,image/bmp,image/x-ms-bmp" hidden>
+  <input type="file" id="audio-file" accept=".wav,.mp3,.ogg,.pcm,audio/wav,audio/mpeg,audio/ogg" hidden>
+</body>
+</html>
