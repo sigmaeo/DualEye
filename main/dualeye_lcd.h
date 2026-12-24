@@ -10,6 +10,8 @@ enum {
 
 void dualeye_lcd_init(void);
 void dualeye_lcd_enable_backlights(void);
+void dualeye_lcd_pairing_dot(int row, uint16_t *pixels);
+void dualeye_lcd_sleep(void);
 
 // Pixels are RGB565 in SPI byte order. The caller keeps the DMA buffer valid
 // until dualeye_lcd_wait() returns.

@@ -7,7 +7,7 @@ endif()
 
 idf_component_register(
     SRCS "main.c" "dualeye_lcd.c" "m4_eyes.c" "blink_audio.c"
-         "workshop_profile.c" "workshop_ble.c"
+         "workshop_profile.c" "workshop_ble.c" "dualeye_power.c"
     PRIV_REQUIRES esp_driver_gpio esp_driver_ledc esp_driver_spi esp_lcd
                   esp_lcd_gc9a01 esp_timer esp_hw_support esp_driver_i2c esp_driver_i2s
                   bt nvs_flash esp_partition

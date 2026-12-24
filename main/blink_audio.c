@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
 #include "esp_check.h"
@@ -18,6 +19,7 @@ enum {
     SAMPLE_RATE = WORKSHOP_AUDIO_RATE,
     FRAMES_PER_BLOCK = 128,
     SPEAKER_VOLUME = 60,
+    AMPLIFIER_ENABLE = GPIO_NUM_9,
 };
 
 static const char *TAG = "blink_audio";
@@ -199,7 +201,7 @@ static esp_err_t start_audio(void)
         .ctrl_if = control,
         .gpio_if = gpio,
         .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
-        .pa_pin = GPIO_NUM_9,
+        .pa_pin = AMPLIFIER_ENABLE,
         .use_mclk = true,
         .hw_gain = { .pa_voltage = 5.0f, .codec_dac_voltage = 3.3f },
     };
@@ -264,10 +266,33 @@ fail:
 
 void blink_audio_init(void)
 {
+    ESP_ERROR_CHECK(gpio_set_level(AMPLIFIER_ENABLE, 0));
+    ESP_ERROR_CHECK(gpio_set_direction(AMPLIFIER_ENABLE, GPIO_MODE_OUTPUT));
+    ESP_ERROR_CHECK(gpio_hold_dis(AMPLIFIER_ENABLE));
     const esp_err_t err = start_audio();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Continuing without speaker audio: %s", esp_err_to_name(err));
     }
+}
+
+void blink_audio_sleep(void)
+{
+    if (audio_task) {
+        xSemaphoreTake(sound_lock, portMAX_DELAY);
+        enabled = false;
+        ++revision;
+        while (playing) {
+            xSemaphoreGive(sound_lock);
+            vTaskDelay(1);
+            xSemaphoreTake(sound_lock, portMAX_DELAY);
+        }
+        xSemaphoreGive(sound_lock);
+        if (esp_codec_dev_close(output) != ESP_CODEC_DEV_OK) {
+            ESP_LOGW(TAG, "Could not put ES8311 to sleep");
+        }
+    }
+    ESP_ERROR_CHECK(gpio_set_level(AMPLIFIER_ENABLE, 0));
+    ESP_ERROR_CHECK(gpio_hold_en(AMPLIFIER_ENABLE));
 }
 
 void blink_audio_play(void)

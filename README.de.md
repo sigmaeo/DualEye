@@ -5,13 +5,17 @@ ESP-IDF-Port der Adafruit-Demo für das **Waveshare ESP32-S3-DualEye-LCD-1.28**,
 ## Creature Workshop
 
 1. Wähle im Repository unter **Settings → Pages → Source** den Eintrag **GitHub Actions**. Starte unter **Actions** den Workflow **Publish Creature Workshop**. Er veröffentlicht die statische App mit der Hazel-Vorlage über HTTPS.
-2. Öffne die Pages-Adresse in **Chrome auf Android**. Halte die **BOOT-Taste** am laufenden DualEye etwa **1,5 Sekunden** gedrückt. Das Suchfenster ist bis zu **zwei Minuten** offen. Tippe auf **Verbinden → Gerät auswählen**, wähle **DualEye** und bestätige bei Bedarf die Android-Kopplung.
+2. Öffne die Pages-Adresse in **Chrome auf Android**. Halte die **BOOT-Taste** am laufenden DualEye etwa **1,5 Sekunden** gedrückt und lass sie los, sobald der blaue Punkt erscheint. Das Suchfenster ist bis zu **zwei Minuten** offen. Tippe auf **Verbinden → Gerät auswählen**, wähle **DualEye** und bestätige bei Bedarf die Android-Kopplung. Der Punkt verschwindet, sobald die Verbindung verschlüsselt ist oder das Zeitfenster abläuft.
 3. Öffne ein Profil-ZIP mit einer `config.eye` unter **Backup** oder lade dort die Hazel-Vorlage. Im **Workshop** gibt es **Vorschau** mit fünf Blickpositionen, **Look** für die BMPs und **Tuning** für Geometrie, Pupillen-, Hintergrund- und Lidfarbe.
 4. Unter **Sound** kannst du WAV, MP3, Ogg oder passendes PCM laden, einen Ausschnitt anhören und hochladen. Der Ausschnitt fürs Gerät darf bis zu **zehn Sekunden** lang sein. Bei einer positiven Pause unterdrückt die Firmware weitere Blinzeltöne während der Wiedergabe und für die gewählte Zeit danach.
 5. **Auf DualEye laden** in der **Vorschau** speichert das ganze Profil. Die Schaltflächen unter **Look**, **Tuning** und **Sound** senden die jeweilige Änderung. Die Webapp komprimiert Übertragungen, wenn das Daten spart. **Fernsteuerung** bietet gemeinsames oder getrenntes Zielen und Blinzeln.
 6. **ZIP speichern** sichert den App-Stand mit Tonquelle und Schnittmarken. Unter **Einstellungen** kannst du Dauerspeicher beantragen und die Sprache wechseln.
 
 Für einen lokalen Test vom Projektordner aus `python -m http.server 8000 --bind 127.0.0.1` starten und [die App auf localhost öffnen](http://localhost:8000/docs/).
+
+## Standby
+
+Halte **BOOT** **5 Sekunden** gedrückt, um beide Displays auszuschalten und das Kopplungsfenster zu schließen. Lass den Taster dann los. Nach mindestens einer Sekunde mit losgelassenem Taster geht das Board in Deep Sleep. Ein kurzer Druck auf **BOOT** weckt es, und **RESET** startet die Firmware ebenfalls neu. Im Deep Sleep bleibt die Versorgung aktiv und die laufende BLE-Verbindung endet.
 
 ## Bauen und flashen
 

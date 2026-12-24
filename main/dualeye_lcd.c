@@ -4,6 +4,7 @@
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
 #include "esp_lcd_gc9a01.h"
+#include "esp_lcd_panel_commands.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
@@ -24,6 +25,7 @@ static const struct {
 };
 
 static esp_lcd_panel_handle_t panels[LCD_COUNT];
+static esp_lcd_panel_io_handle_t panel_io[LCD_COUNT];
 static SemaphoreHandle_t transfer_done;
 static bool transfer_pending;
 
@@ -68,6 +70,7 @@ void dualeye_lcd_init(void)
             .duty = 0,
         };
         ESP_ERROR_CHECK(ledc_channel_config(&light));
+        ESP_ERROR_CHECK(gpio_hold_dis(connections[eye].backlight));
 
         const esp_lcd_panel_io_spi_config_t io_config = {
             .cs_gpio_num = connections[eye].cs,
@@ -80,15 +83,14 @@ void dualeye_lcd_init(void)
             .lcd_cmd_bits = 8,
             .lcd_param_bits = 8,
         };
-        esp_lcd_panel_io_handle_t io;
-        ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI2_HOST, &io_config, &io));
+        ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI2_HOST, &io_config, &panel_io[eye]));
 
         const esp_lcd_panel_dev_config_t panel_config = {
             .reset_gpio_num = connections[eye].reset,
             .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
             .bits_per_pixel = 16,
         };
-        ESP_ERROR_CHECK(esp_lcd_new_panel_gc9a01(io, &panel_config, &panels[eye]));
+        ESP_ERROR_CHECK(esp_lcd_new_panel_gc9a01(panel_io[eye], &panel_config, &panels[eye]));
         ESP_ERROR_CHECK(esp_lcd_panel_reset(panels[eye]));
         ESP_ERROR_CHECK(esp_lcd_panel_init(panels[eye]));
         ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panels[eye], true));
@@ -106,6 +108,37 @@ void dualeye_lcd_enable_backlights(void)
     for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
         ESP_ERROR_CHECK(ledc_set_duty(LEDC_LOW_SPEED_MODE, eye, duty_70_percent));
         ESP_ERROR_CHECK(ledc_update_duty(LEDC_LOW_SPEED_MODE, eye));
+    }
+}
+
+void dualeye_lcd_pairing_dot(int row, uint16_t *pixels)
+{
+    const int center_x = LCD_SIZE / 2;
+    const int center_y = 32;
+    const int radius = 10;
+    const uint16_t blue = __builtin_bswap16(0x03df); // RGB565 in SPI byte order
+    for (int dy = -radius; dy < radius; ++dy) {
+        const int stripe_y = center_y + dy - row;
+        if (stripe_y >= 0 && stripe_y < LCD_STRIPE_ROWS) {
+            for (int dx = -radius; dx < radius; ++dx) {
+                if (dx * dx + dy * dy < radius * radius) {
+                    pixels[stripe_y * LCD_SIZE + center_x + dx] = blue;
+                }
+            }
+        }
+    }
+}
+
+void dualeye_lcd_sleep(void)
+{
+    dualeye_lcd_wait();
+    for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
+        ESP_ERROR_CHECK(ledc_stop(LEDC_LOW_SPEED_MODE, eye, 0));
+        ESP_ERROR_CHECK(gpio_hold_en(connections[eye].backlight));
+    }
+    for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
+        ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panels[eye], false));
+        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(panel_io[eye], LCD_CMD_SLPIN, NULL, 0));
     }
 }
 

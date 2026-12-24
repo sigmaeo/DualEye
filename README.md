@@ -7,13 +7,17 @@ An ESP-IDF port of the Adafruit demo for the **Waveshare ESP32-S3-DualEye-LCD-1.
 ## Creature Workshop
 
 1. In the repository, select **GitHub Actions** under **Settings → Pages → Source**. Run **Publish Creature Workshop** from the **Actions** tab to publish the app and Hazel template over HTTPS.
-2. Open the Pages URL in **Chrome on Android**. Hold **BOOT** on the running DualEye for about **1.5 seconds** to make it discoverable for up to **two minutes**. Tap **Connect → Choose device**, select **DualEye**, and confirm Android pairing if prompted.
+2. Open the Pages URL in **Chrome on Android**. Hold **BOOT** on the running DualEye for about **1.5 seconds** and release when the blue dot appears. The device is discoverable for up to **two minutes**. Tap **Connect → Choose device**, select **DualEye**, and confirm Android pairing if prompted. The dot disappears when the encrypted connection is established or the window expires.
 3. Open a ZIP with one `config.eye` under **Backup**, or open the Hazel template there. The **Workshop** has **Preview** with five gaze positions, **Look** for BMPs, and **Tweaks** for geometry and the pupil, background, and eyelid colors.
 4. Under **Sound**, choose WAV, MP3, Ogg, or compatible PCM and listen to a trimmed clip before sending it. The clip sent to DualEye can be up to **ten seconds** long. A positive pause suppresses triggers during playback and for the selected time after it ends.
 5. **Load onto DualEye** in **Preview** saves the entire profile. The buttons under **Look**, **Tweaks**, and **Sound** send the selected change. The app compresses transfers when that reduces their size. **Remote control** lets you steer and blink both eyes together or separately.
 6. **Save ZIP** backs up the app profile with the sound source and trim points. Under **Settings**, you can request persistent storage and change the language.
 
 For a local test, run `python -m http.server 8000 --bind 127.0.0.1` in the project directory and [open the app on localhost](http://localhost:8000/docs/).
+
+## Standby
+
+Hold **BOOT** for **5 seconds** to turn off both displays and close the pairing window. Release the button. The board enters deep sleep after the button has been released for at least one second. A brief press of **BOOT** wakes it, and **RESET** also restarts the firmware. Deep sleep keeps the board powered and ends the current BLE connection.
 
 ## Build and flash
 

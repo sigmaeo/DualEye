@@ -1,5 +1,6 @@
 #include "blink_audio.h"
 #include "dualeye_lcd.h"
+#include "dualeye_power.h"
 #include "m4_eyes.h"
 #include "workshop_ble.h"
 #include "workshop_profile.h"
@@ -14,6 +15,7 @@ static const char *TAG = "dualeye";
 
 void app_main(void)
 {
+    dualeye_power_init();
     uint16_t *buffers[2];
     for (unsigned i = 0; i < 2; ++i) {
         buffers[i] = heap_caps_malloc(LCD_SIZE * LCD_STRIPE_ROWS * sizeof(uint16_t),
@@ -37,15 +39,35 @@ void app_main(void)
     int64_t report_start = 0;
     m4_eyes_control_t control = {0};
     for (;;) {
+        const dualeye_power_action_t action = dualeye_power_poll();
+        if (action == DUALEYE_POWER_BLANK) {
+            dualeye_lcd_sleep();
+            ESP_LOGI(TAG, "Standby requested. Waiting for BOOT release");
+            blink_audio_sleep();
+            if (workshop == ESP_OK) {
+                workshop_ble_shutdown();
+            }
+            while (dualeye_power_poll() != DUALEYE_POWER_SLEEP) {
+                vTaskDelay(1);
+            }
+            dualeye_power_sleep();
+        }
         if (workshop == ESP_OK) {
+            if (action == DUALEYE_POWER_PAIR) {
+                workshop_ble_open_pairing();
+            }
             workshop_ble_update(&control);
         }
         if (m4_eyes_update(esp_timer_get_time(), &control)) {
             blink_audio_play();
         }
+        const bool show_pairing = workshop == ESP_OK && workshop_ble_pairing_active();
         for (int row = 0; row < LCD_SIZE; row += LCD_STRIPE_ROWS) {
             for (unsigned eye = 0; eye < LCD_COUNT; ++eye) {
                 m4_eyes_render(eye, row, buffers[buffer]);
+                if (show_pairing && eye == 0) {
+                    dualeye_lcd_pairing_dot(row, buffers[buffer]);
+                }
                 dualeye_lcd_draw(eye, row, buffers[buffer]);
                 buffer ^= 1;
             }
